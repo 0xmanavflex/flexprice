@@ -388,26 +388,28 @@ func (s *PaymentMatchingSuite) TestConfirmBatchKeepsToTheCurrency() {
 	s.Equal(3, usd.Confirmed)
 }
 
-// Two identical payments in one statement: the first reserves the invoice, the second is told earlier payments already
-// pay it. Imported apart they both suggest it: confirming one re-suggests the other, which now says the invoice is
+// A guess reserves no invoice: a payment by payer name and a later one naming the invoice both suggest it, and the named
+// one is an exact match, not a double payment. Confirming one re-suggests the other, which now says the invoice is
 // already paid and by which line; paying it again is a 409; undoing the confirmation suggests the invoice again.
 func (s *PaymentMatchingSuite) TestConfirmRefreshesSuggestionsItDisplaced() {
 	ctx := s.GetContext()
 	together := s.importData(ctx, "maple.csv", []byte("Date,Narration,Txn ID,Credit,Currency\n"+
 		"2026-11-12,IMPS CR MAPLE ENERGY PVT LTD,TXN-MAP-1,7035.00,USD\n"+
-		"2026-11-26,IMPS CR MAPLE ENERGY PVT LTD,TXN-MAP-2,7035.00,USD\n"), dto.PaymentImportRequest{BankAccountLabel: "Twins Bank"})
-	reserved, told := s.line(ctx, together.Rows[0].BankTransactionID), s.line(ctx, together.Rows[1].BankTransactionID)
-	s.Equal(types.MatchClassificationLikelyMatch, lo.FromPtr(reserved.Classification), "a by-name match paying the invoice in full reserves it")
-	s.Equal(types.MatchClassificationNoMatchingInvoice, lo.FromPtr(told.Classification))
-	s.Contains(told.Evidence().Reasons[0], "earlier payments already pay")
-	_, err := s.matching.Confirm(ctx, reserved.ID, dto.ConfirmBankTransactionRequest{})
+		"2026-11-26,NEFT CR MAPLE ENERGY MOCK-OD-46-1,TXN-MAP-2,7035.00,USD\n"), dto.PaymentImportRequest{BankAccountLabel: "Twins Bank"})
+	guessed, named := s.line(ctx, together.Rows[0].BankTransactionID), s.line(ctx, together.Rows[1].BankTransactionID)
+	s.Equal(types.MatchClassificationLikelyMatch, lo.FromPtr(guessed.Classification), "a by-name match suggests the invoice")
+	s.Equal(types.MatchClassificationExactMatch, lo.FromPtr(named.Classification), "but does not hold it against a line naming it")
+	s.Require().NotNil(named.SuggestedSplit)
+	s.Equal("inv_MOCK-OD-46-1", named.SuggestedSplit.Lines[0].InvoiceID)
+	_, err := s.matching.Confirm(ctx, named.ID, dto.ConfirmBankTransactionRequest{})
 	s.Require().NoError(err)
-	_, err = s.matching.Reopen(ctx, reserved.ID, dto.BankTransactionReasonRequest{Reason: "wrong line"})
+	s.Equal(types.MatchClassificationDoublePayment, lo.FromPtr(s.line(ctx, guessed.ID).Classification))
+	_, err = s.matching.Reopen(ctx, named.ID, dto.BankTransactionReasonRequest{Reason: "wrong line"})
 	s.Require().NoError(err)
-	undone := s.line(ctx, reserved.ID)
-	s.Require().NotNil(undone.SuggestedSplit, "undone, the older line takes the invoice again")
+	undone := s.line(ctx, guessed.ID)
+	s.Require().NotNil(undone.SuggestedSplit, "undone, the guessed line takes the invoice again")
 	s.Equal("inv_MOCK-OD-46-1", undone.SuggestedSplit.Lines[0].InvoiceID)
-	s.Equal(types.MatchClassificationNoMatchingInvoice, lo.FromPtr(s.line(ctx, told.ID).Classification))
+	s.Equal(types.MatchClassificationExactMatch, lo.FromPtr(s.line(ctx, named.ID).Classification))
 
 	// The newer line imported first is suggested the invoice before the older one exists; the older one then is too.
 	csv := "Date,Narration,Txn ID,Credit,Currency\n2026-11-26,IMPS CR JUNIPER ENERGY PVT LTD,TXN-JUN-2,7035.00,USD\n"

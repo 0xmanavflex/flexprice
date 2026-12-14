@@ -372,10 +372,7 @@ func (s *paymentMatchingService) duplicates(open []*bankline.BankTransaction) ma
 
 // claim records the invoices a result proposes to settle in full, so a later line naming them is a double payment.
 func (s *paymentMatchingService) claim(claimed map[string]string, line *bankline.BankTransaction, result classifierResult) {
-	switch result.classification {
-	case types.MatchClassificationExactMatch, types.MatchClassificationMultipleInvoices, types.MatchClassificationOverpayment,
-		types.MatchClassificationLikelyMatch:
-	default:
+	if !s.reservesInvoices(result) {
 		return
 	}
 	for _, c := range result.candidates {
@@ -383,6 +380,29 @@ func (s *paymentMatchingService) claim(claimed map[string]string, line *bankline
 			claimed[c.InvoiceID] = line.ID
 		}
 	}
+}
+
+// reservesInvoices reports a result firm enough to hold its invoices against later lines: the narration names them,
+// or the customer is recorded on the payment or learned. A guess from a payer name, the AI, digits only or an amount
+// reserves nothing, so a later line that names the invoice is matched to it, not flagged a double payment.
+func (s *paymentMatchingService) reservesInvoices(result classifierResult) bool {
+	switch result.classification {
+	case types.MatchClassificationExactMatch, types.MatchClassificationMultipleInvoices, types.MatchClassificationOverpayment,
+		types.MatchClassificationLikelyMatch:
+	default:
+		return false
+	}
+	if result.customer.readByAI || result.weakReference {
+		return false
+	}
+	if result.rule == types.MatchRuleReference {
+		return true
+	}
+	switch result.customer.source {
+	case customerSourcePayment, customerSourceReference, customerSourceAlias:
+		return true
+	}
+	return false
 }
 
 func (s *paymentMatchingService) saveSuggestion(ctx context.Context, line *bankline.BankTransaction, result classifierResult, evidence *types.MatchEvidence, now time.Time) error {

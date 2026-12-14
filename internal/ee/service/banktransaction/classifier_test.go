@@ -74,6 +74,8 @@ func TestPaymentClassifier(t *testing.T) {
 		wantSource       customerSource
 		wantLeftToPerson bool
 		wantConfidence   string
+		// wantReserves: the result holds its invoices against later lines of the run.
+		wantReserves *bool
 	}{
 		{
 			name: "invoice number in the narration, exact amount", payment: pay(9065, "NEFT CR-HDFC0001234-EMBER FOODS-INV MOCK-ND-45"),
@@ -121,7 +123,15 @@ func TestPaymentClassifier(t *testing.T) {
 		},
 		{
 			name: "learned payer and exact amount is only likely", payment: pay(7035, "IMPS CR"), customerID: "cust_juniper", source: customerSourceAlias,
-			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleAlias, wantInvoices: []string{"inv_juniper"},
+			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleAlias, wantInvoices: []string{"inv_juniper"}, wantReserves: lo.ToPtr(true),
+		},
+		{
+			name: "a payer name guess and exact amount reserves nothing", payment: pay(7035, "IMPS CR"), customerID: "cust_juniper", source: customerSourceName,
+			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleAmount, wantInvoices: []string{"inv_juniper"}, wantReserves: lo.ToPtr(false),
+		},
+		{
+			name: "the AI's customer and exact amount reserves nothing", payment: pay(7035, "IMPS CR"), customerID: "cust_juniper", source: customerSourceAI,
+			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleAmount, wantInvoices: []string{"inv_juniper"}, wantReserves: lo.ToPtr(false),
 		},
 		{
 			name: "customer recorded on the payment and exact amount", payment: pay(7035, "IMPS CR"), customerID: "cust_juniper", source: customerSourcePayment,
@@ -129,7 +139,7 @@ func TestPaymentClassifier(t *testing.T) {
 		},
 		{
 			name: "invoice number matched only by its digits is only likely", payment: pay(4321, "NEFT CR 20261187"),
-			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_digits"}, wantConfidence: "0.8",
+			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_digits"}, wantConfidence: "0.8", wantReserves: lo.ToPtr(false),
 		},
 		{
 			name: "an invoice number of another customer than the learned payer leaves the customer unclear", payment: pay(9065, "NEFT CR MOCK-ND-45"), customerID: "cust_granite", source: customerSourceAlias,
@@ -260,7 +270,7 @@ func TestPaymentClassifier(t *testing.T) {
 		},
 		{
 			name: "a person's customer the narration's invoice number also names keeps the suggested amounts", payment: pay(9065, "NEFT CR MOCK-ND-45"), customerID: "cust_ember", source: customerSourcePayment,
-			want: types.MatchClassificationExactMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_ember"}, wantApply: []string{"9065"},
+			want: types.MatchClassificationExactMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_ember"}, wantApply: []string{"9065"}, wantReserves: lo.ToPtr(true),
 		},
 	}
 
@@ -290,6 +300,9 @@ func TestPaymentClassifier(t *testing.T) {
 				require.Equal(t, tt.wantSource, got.customer.source)
 			}
 			require.Equal(t, tt.wantLeftToPerson, got.splitLeftToPerson)
+			if tt.wantReserves != nil {
+				require.Equal(t, *tt.wantReserves, (&paymentMatchingService{}).reservesInvoices(got))
+			}
 			if tt.wantConfidence != "" {
 				require.Equal(t, tt.wantConfidence, got.confidence().String())
 			}
