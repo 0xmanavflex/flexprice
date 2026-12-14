@@ -73,6 +73,7 @@ func TestPaymentClassifier(t *testing.T) {
 		wantCustomerID   string
 		wantSource       customerSource
 		wantLeftToPerson bool
+		wantConfidence   string
 	}{
 		{
 			name: "invoice number in the narration, exact amount", payment: pay(9065, "NEFT CR-HDFC0001234-EMBER FOODS-INV MOCK-ND-45"),
@@ -128,7 +129,7 @@ func TestPaymentClassifier(t *testing.T) {
 		},
 		{
 			name: "invoice number matched only by its digits is only likely", payment: pay(4321, "NEFT CR 20261187"),
-			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_digits"},
+			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_digits"}, wantConfidence: "0.8",
 		},
 		{
 			name: "an invoice number of another customer than the learned payer leaves the customer unclear", payment: pay(9065, "NEFT CR MOCK-ND-45"), customerID: "cust_granite", source: customerSourceAlias,
@@ -230,7 +231,7 @@ func TestPaymentClassifier(t *testing.T) {
 		},
 		{
 			name: "invoices matched only by their digits that add up are only likely", payment: pay(5321, "NEFT CR 20261187 20261188"),
-			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_digits", "inv_digits_2"},
+			want: types.MatchClassificationLikelyMatch, wantRule: types.MatchRuleReference, wantInvoices: []string{"inv_digits", "inv_digits_2"}, wantConfidence: "0.8",
 		},
 		{
 			name: "an invoice an earlier line pays in full is not offered again by amount", payment: pay(7035, "IMPS CR"), customerID: "cust_juniper", source: customerSourceName,
@@ -289,6 +290,9 @@ func TestPaymentClassifier(t *testing.T) {
 				require.Equal(t, tt.wantSource, got.customer.source)
 			}
 			require.Equal(t, tt.wantLeftToPerson, got.splitLeftToPerson)
+			if tt.wantConfidence != "" {
+				require.Equal(t, tt.wantConfidence, got.confidence().String())
+			}
 		})
 	}
 }

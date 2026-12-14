@@ -386,7 +386,7 @@ func (s *paymentMatchingService) claim(claimed map[string]string, line *bankline
 }
 
 func (s *paymentMatchingService) saveSuggestion(ctx context.Context, line *bankline.BankTransaction, result classifierResult, evidence *types.MatchEvidence, now time.Time) error {
-	evidence.Confidence, evidence.RuleFired = lo.ToPtr(ruleConfidence[result.rule]), result.rule
+	evidence.Confidence, evidence.RuleFired = lo.ToPtr(result.confidence()), result.rule
 	evidence.Candidates = result.candidates
 	evidence.SplitLeftToPerson = result.splitLeftToPerson
 	suggestion := &bankline.BankTransaction{

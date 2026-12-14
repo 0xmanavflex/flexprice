@@ -36,6 +36,9 @@ var ruleConfidence = map[types.MatchRule]decimal.Decimal{
 	types.MatchRuleAI:        decimal.RequireFromString("0.60"),
 }
 
+// weakReferenceConfidence is a reference found only by its digits: weaker than a whole invoice number.
+var weakReferenceConfidence = decimal.RequireFromString("0.80")
+
 // paymentClassifier matches a bank line in two stages: first whose money it is (identifyCustomer), then which of that
 // customer's open invoices it pays (matchInvoices). Each step must yield exactly one candidate or fall through; two
 // qualifying candidates route the line to review. It only suggests; nothing is written to payments or invoices.
@@ -110,6 +113,16 @@ type classifierResult struct {
 	customer customerDecision
 	// splitLeftToPerson: a person chose a customer the matcher did not find; nothing is applied for them.
 	splitLeftToPerson bool
+	// weakReference: the invoice numbers were found only by their digits.
+	weakReference bool
+}
+
+// confidence is shown with the suggestion: the rule's, lower for a reference found only by its digits.
+func (r classifierResult) confidence() decimal.Decimal {
+	if r.weakReference {
+		return weakReferenceConfidence
+	}
+	return ruleConfidence[r.rule]
 }
 
 // classify runs the customer stage, then the invoice stage for the customer it found.
@@ -382,7 +395,9 @@ func (c *paymentClassifier) byReference(in classifierInput, decision customerDec
 		}
 		switch {
 		case total.Equal(amount) && weak:
-			return c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, c.oldestFirst(referenced), amount, "invoice numbers matched only by their digits", "the invoices add up to the payment"), true
+			result := c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, c.oldestFirst(referenced), amount, "invoice numbers matched only by their digits", "the invoices add up to the payment")
+			result.weakReference = true
+			return result, true
 		case total.Equal(amount):
 			return c.result(types.MatchClassificationMultipleInvoices, types.MatchRuleReference, customerID, c.oldestFirst(referenced), amount, "invoice numbers in the narration", "the invoices add up to the payment"), true
 		}
@@ -396,7 +411,9 @@ func (c *paymentClassifier) byReference(in classifierInput, decision customerDec
 	}
 	switch {
 	case amount.Equal(inv.AmountRemaining) && weak:
-		return c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, referenced, amount, "invoice number matched only by its digits", "exact amount"), true
+		result := c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, referenced, amount, "invoice number matched only by its digits", "exact amount")
+		result.weakReference = true
+		return result, true
 	case amount.Equal(inv.AmountRemaining):
 		return c.result(types.MatchClassificationExactMatch, types.MatchRuleReference, customerID, referenced, amount, "invoice number in the narration", "exact amount"), true
 	case amount.LessThan(inv.AmountRemaining):
