@@ -37,6 +37,7 @@ func (s *InMemoryCustomerAliasStore) Create(ctx context.Context, a *paymentmatch
 	for _, row := range s.rows {
 		if s.active(ctx, row) && row.Kind == a.Kind && row.ValueNormalized == a.ValueNormalized {
 			if row.CustomerID == a.CustomerID {
+				row.SourceType, row.SourceID = a.SourceType, a.SourceID
 				return nil
 			}
 			row.Status = types.StatusDeleted
@@ -44,6 +45,7 @@ func (s *InMemoryCustomerAliasStore) Create(ctx context.Context, a *paymentmatch
 	}
 	copied := *a
 	copied.Status = types.StatusPublished
+	copied.TenantID, copied.EnvironmentID = types.GetTenantID(ctx), types.GetEnvironmentID(ctx)
 	s.rows = append(s.rows, &copied)
 	return nil
 }

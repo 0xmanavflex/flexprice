@@ -42,6 +42,24 @@ func NewCustomerAliasRepository(client postgres.IClient, log *logger.Logger) pay
 func (r *customerAliasRepository) Create(ctx context.Context, a *paymentmatching.CustomerAlias) (err error) {
 	span := StartRepositorySpan(ctx, "customer_alias", "create_customer_alias", map[string]interface{}{"customer_id": a.CustomerID})
 	defer func() { endRepositorySpan(span, err) }()
+	// One transaction: retiring another customer's alias never commits without this one taking its place.
+	err = r.client.WithTx(ctx, func(txCtx context.Context) error {
+		return r.replaceAlias(txCtx, a)
+	})
+	var pqErr *pq.Error
+	if err != nil && ent.IsConstraintError(err) && errors.As(err, &pqErr) && pqErr.Constraint == entSchema.Idx_customer_alias_tenant_env_kind_value {
+		// A concurrent confirmation taught the same payer first; its alias stands.
+		return nil
+	}
+	if err != nil && !ierr.IsDatabase(err) {
+		return ierr.WithError(err).WithHint("Failed to save the customer alias").Mark(ierr.ErrDatabase)
+	}
+	return err
+}
+
+// replaceAlias retires another customer's alias for the value, then points this customer's at the latest line that
+// taught it (so undoing an older confirmation keeps it), or creates it.
+func (r *customerAliasRepository) replaceAlias(ctx context.Context, a *paymentmatching.CustomerAlias) error {
 	client := r.client.Writer(ctx)
 	same := []predicate.CustomerAlias{
 		customeralias.TenantID(types.GetTenantID(ctx)),
@@ -59,11 +77,17 @@ func (r *customerAliasRepository) Create(ctx context.Context, a *paymentmatching
 		SaveReturning(ctx); err != nil {
 		return ierr.WithError(err).WithHint("Failed to replace the customer alias").Mark(ierr.ErrDatabase)
 	}
-	exists, err := client.CustomerAlias.Query().Where(same...).Exist(ctx)
+	kept, err := client.CustomerAlias.Update().
+		Where(append(same, customeralias.CustomerID(a.CustomerID))...).
+		SetNillableSourceType(a.SourceType).
+		SetNillableSourceID(a.SourceID).
+		SetUpdatedAt(a.UpdatedAt).
+		SetUpdatedBy(a.UpdatedBy).
+		SaveReturning(ctx)
 	if err != nil {
-		return ierr.WithError(err).WithHint("Failed to read customer aliases").Mark(ierr.ErrDatabase)
+		return ierr.WithError(err).WithHint("Failed to update the customer alias").Mark(ierr.ErrDatabase)
 	}
-	if exists {
+	if len(kept) > 0 {
 		return nil
 	}
 
@@ -82,14 +106,7 @@ func (r *customerAliasRepository) Create(ctx context.Context, a *paymentmatching
 		SetNillableSourceType(a.SourceType).
 		SetNillableSourceID(a.SourceID).
 		Save(ctx)
-	var pqErr *pq.Error
-	if err != nil && ent.IsConstraintError(err) && errors.As(err, &pqErr) && pqErr.Constraint == entSchema.Idx_customer_alias_tenant_env_kind_value {
-		return nil
-	}
-	if err != nil {
-		return ierr.WithError(err).WithHint("Failed to save the customer alias").Mark(ierr.ErrDatabase)
-	}
-	return nil
+	return err
 }
 
 func (r *customerAliasRepository) Find(ctx context.Context, kind types.CustomerAliasKind, values []string) (_ map[string]string, err error) {

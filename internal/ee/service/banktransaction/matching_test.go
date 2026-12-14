@@ -803,11 +803,23 @@ func (s *PaymentMatchingSuite) TestAliasesAreLearnedOnConfirmAndForgottenOnUndo(
 	s.Equal("alias", evidence.CustomerSource)
 	s.Equal("account 50100999888", evidence.CustomerSignals[0].Detail)
 
+	// The later line confirms the account alias for the same customer: it now holds the alias.
+	_, err = s.matching.Confirm(ctx, next.Rows[0].BankTransactionID, dto.ConfirmBankTransactionRequest{CustomerID: lo.ToPtr("cust_willow"), Split: split(100, 0)})
+	s.Require().NoError(err)
+
 	_, err = s.matching.Reopen(ctx, willow, dto.BankTransactionReasonRequest{Reason: "wrong customer"})
 	s.Require().NoError(err)
 	aliases, err = s.matching.ListCustomerAliases(ctx, "", nil)
 	s.Require().NoError(err)
-	s.Empty(aliases.Items, "undoing the confirmation that taught the alias deactivates it")
+	values = lo.SliceToMap(aliases.Items, func(a *dto.CustomerAliasResponse) (types.CustomerAliasKind, string) { return a.Kind, a.Value })
+	s.Equal(map[types.CustomerAliasKind]string{types.CustomerAliasKindName: "wm studios", types.CustomerAliasKindAccount: "50100999888"}, values,
+		"undoing a confirmation forgets what only it taught; the account a later confirmation taught again stays")
+
+	_, err = s.matching.Reopen(ctx, next.Rows[0].BankTransactionID, dto.BankTransactionReasonRequest{Reason: "wrong customer"})
+	s.Require().NoError(err)
+	aliases, err = s.matching.ListCustomerAliases(ctx, "", nil)
+	s.Require().NoError(err)
+	s.Empty(aliases.Items)
 }
 
 // A payer naming a customer is recognised even when that customer has no invoice a line could pay.
@@ -1954,4 +1966,12 @@ func (s *PaymentMatchingSuite) TestImportDateOrderWarning() {
 		s.Nil(preview.DateOrderWarning)
 		s.Equal(0, preview.UnreadableCredits)
 	})
+}
+
+// A payer name is learned only when it is specific: three letters at least, counted as letters, not bytes.
+func TestIsSpecificName(t *testing.T) {
+	s := &paymentMatchingService{}
+	for name, want := range map[string]bool{"abc": true, "ÅÖ": false, "åöä": true, "neft cr": false, "willow media": true} {
+		require.Equal(t, want, s.isSpecificName(name), name)
+	}
 }

@@ -3,6 +3,7 @@ package banktransaction
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/flexprice/flexprice/internal/api/dto"
 	bankline "github.com/flexprice/flexprice/internal/domain/banktransaction"
@@ -99,7 +100,7 @@ func (s *paymentMatchingService) payerNameGuessed(line *bankline.BankTransaction
 
 // isSpecificName is a name of at least three letters with a word that is not generic banking text.
 func (s *paymentMatchingService) isSpecificName(name string) bool {
-	if len(strings.ReplaceAll(name, " ", "")) < 3 {
+	if utf8.RuneCountInString(strings.ReplaceAll(name, " ", "")) < 3 {
 		return false
 	}
 	return lo.SomeBy(strings.Fields(name), func(word string) bool { return !genericPayerWords[word] })
