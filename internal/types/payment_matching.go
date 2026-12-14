@@ -559,14 +559,21 @@ type SearchAmount struct {
 // ParseSearchAmount reads q as an amount written with a currency symbol or code, spaces and grouping commas (western
 // or Indian): "₹50,685.60", "50,00,000", "INR 1 200".
 func ParseSearchAmount(search string) (SearchAmount, bool) {
-	cleaned := searchCurrencyCode.ReplaceAllString(strings.TrimSpace(search), "")
+	// Only a known currency code is dropped: "INV001" is a reference, not 001 in some currency.
+	cleaned := searchCurrencyCode.ReplaceAllStringFunc(strings.TrimSpace(search), func(code string) string {
+		if _, known := CURRENCY_CONFIG[strings.ToLower(strings.TrimSpace(code))]; known {
+			return ""
+		}
+		return code
+	})
 	cleaned = strings.Map(func(r rune) rune {
 		if r == ',' || unicode.IsSpace(r) || unicode.Is(unicode.Sc, r) {
 			return -1
 		}
 		return r
 	}, cleaned)
-	if cleaned == "" {
+	// Digits and one dot only: the decimal parser also reads exponents such as 1e-2.
+	if cleaned == "" || strings.ContainsFunc(cleaned, func(r rune) bool { return r != '.' && !unicode.IsDigit(r) }) {
 		return SearchAmount{}, false
 	}
 	amount, err := decimal.NewFromString(cleaned)

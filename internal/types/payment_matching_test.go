@@ -37,7 +37,7 @@ func TestSearchAmount(t *testing.T) {
 		})
 	}
 
-	for _, search := range []string{"", "hooli", "MOCK-ND-45", "₹"} {
+	for _, search := range []string{"", "hooli", "MOCK-ND-45", "₹", "INV001", "001 XYZ", "1e-2", "1E3", "-500"} {
 		_, ok := ParseSearchAmount(search)
 		require.False(t, ok, search)
 	}
