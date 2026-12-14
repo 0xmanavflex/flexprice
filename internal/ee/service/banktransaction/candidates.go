@@ -26,7 +26,8 @@ func (s *paymentMatchingService) InvoiceCandidates(ctx context.Context, invoiceI
 	}
 	inv := invoices[0]
 	resp := &dto.InvoicePaymentCandidatesResponse{InvoiceID: inv.ID, Items: []*dto.InvoicePaymentCandidate{}}
-	if inv.InvoiceStatus != types.InvoiceStatusFinalized || !inv.AmountRemaining.IsPositive() {
+	// Purchased credit is paid through its checkout, never from a bank line.
+	if inv.InvoiceStatus != types.InvoiceStatusFinalized || !inv.AmountRemaining.IsPositive() || isPurchasedCredit(inv) {
 		return resp, nil
 	}
 
@@ -49,6 +50,10 @@ func (s *paymentMatchingService) InvoiceCandidates(ctx context.Context, invoiceI
 	}
 	var matches []scored
 	for _, line := range open {
+		// A tax refund or bank interest is no customer's payment, whatever its amount.
+		if lo.FromPtr(line.Classification) == types.MatchClassificationNotCustomerPayment || nonCustomerPattern.MatchString(lo.FromPtr(line.Narration)) {
+			continue
+		}
 		var strongest customerSignal
 		if signals := resolver.signals(line); len(signals) > 0 {
 			strongest = signals[0]

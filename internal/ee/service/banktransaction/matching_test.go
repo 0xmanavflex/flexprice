@@ -954,6 +954,10 @@ func (s *PaymentMatchingSuite) TestBatchConfirmsExactSuggestionsAndSkipsWhatMove
 	s.True(ierr.IsValidation(err), "a batch needs ids or a date range: %v", err)
 	_, err = s.matching.ConfirmBatch(ctx, dto.ConfirmBatchRequest{ReceivedFrom: lo.ToPtr(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)), ReceivedTo: lo.ToPtr(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))})
 	s.True(ierr.IsValidation(err), "a range must start before it ends: %v", err)
+	emberLine := s.line(ctx, got["EMBER FOODS"].ID)
+	edge, err := s.matching.ConfirmBatch(ctx, dto.ConfirmBatchRequest{AutoApply: true, IDs: []string{emberLine.ID}, ReceivedTo: lo.ToPtr(emberLine.ValueDate), DryRun: true})
+	s.Require().NoError(err)
+	s.Zero(edge.WouldConfirm, "received_to is exclusive, as in the grid")
 
 	batch, err := s.matching.ConfirmBatch(ctx, dto.ConfirmBatchRequest{ReceivedFrom: lo.ToPtr(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))})
 	s.Require().NoError(err)
@@ -1122,6 +1126,21 @@ func (s *PaymentMatchingSuite) TestTransactionsListAndSummary() {
 	s.Require().Len(candidates.Items, 1, "only the line naming the invoice in its currency; unrelated unknown payers stay out")
 	s.Equal("GRANITE SYSTEMS INC", lo.FromPtr(candidates.Items[0].BankTransaction.PayerName))
 	s.True(decimal.NewFromInt(5000).Equal(candidates.Items[0].AmountToApply))
+
+	// A tax refund at the invoice's exact amount is not a customer paying it.
+	owed := s.invoice(ctx, "inv_MOCK-ND-22").AmountRemaining.StringFixed(2)
+	s.importData(ctx, "refund.csv", []byte("Date,Narration,Txn ID,Credit,Currency\n2026-11-25,ITD TAX REFUND,TXN-TAX-1,"+owed+",USD\n"), dto.PaymentImportRequest{BankAccountLabel: "Payer Bank"})
+	candidates, err = s.matching.InvoiceCandidates(ctx, "inv_MOCK-ND-22")
+	s.Require().NoError(err)
+	s.Len(candidates.Items, 1, "the tax refund is not offered")
+
+	// Purchased credit is paid through its checkout, so no bank line is offered for it.
+	credit := s.invoice(ctx, "inv_MOCK-ND-22")
+	credit.Metadata = types.Metadata{"wallet_transaction_id": "wtx_purchase"}
+	s.Require().NoError(s.GetStores().InvoiceRepo.Update(ctx, credit))
+	candidates, err = s.matching.InvoiceCandidates(ctx, "inv_MOCK-ND-22")
+	s.Require().NoError(err)
+	s.Empty(candidates.Items)
 
 	payments, err := service.NewPaymentService(s.serviceParams).ListPayments(ctx, &types.PaymentFilter{QueryFilter: types.NewNoLimitQueryFilter(), BankTransactionID: lo.ToPtr(got["EMBER FOODS"].ID)})
 	s.Require().NoError(err)

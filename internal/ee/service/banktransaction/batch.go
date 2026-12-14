@@ -243,7 +243,8 @@ func (s *paymentMatchingService) autoApplyCandidates(ctx context.Context, req dt
 		if req.ReceivedFrom != nil && line.ValueDate.Before(*req.ReceivedFrom) {
 			continue
 		}
-		if req.ReceivedTo != nil && line.ValueDate.After(*req.ReceivedTo) {
+		// received_to is exclusive, as in the transactions grid.
+		if req.ReceivedTo != nil && !line.ValueDate.Before(*req.ReceivedTo) {
 			continue
 		}
 		kept = append(kept, line)
