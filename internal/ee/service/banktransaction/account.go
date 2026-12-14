@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/flexprice/flexprice/internal/types"
 	"github.com/samber/lo"
@@ -56,6 +57,28 @@ var bankNames = []struct {
 
 // currencySymbols maps symbols seen in amounts to currencies.
 var currencySymbols = map[string]string{"₹": "INR", "€": "EUR", "£": "GBP", "¥": "JPY", "$": "USD"}
+
+// hasCurrencySymbol reports the symbol standing alone or as "US$": "C$", "A$" or "HK$" is another dollar.
+func (p *statementParser) hasCurrencySymbol(cell, symbol string) bool {
+	if symbol != "$" {
+		return strings.Contains(cell, symbol)
+	}
+	for i := strings.Index(cell, "$"); i >= 0; i = p.nextIndex(cell, "$", i) {
+		before := strings.ToUpper(strings.TrimRightFunc(cell[:i], unicode.IsSpace))
+		if before == "" || !unicode.IsLetter(rune(before[len(before)-1])) || strings.HasSuffix(before, "US") {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *statementParser) nextIndex(s, sub string, after int) int {
+	next := strings.Index(s[after+len(sub):], sub)
+	if next < 0 {
+		return -1
+	}
+	return after + len(sub) + next
+}
 
 // detectBankAccount reads the account a statement belongs to: from its title block (a labelled account number, an
 // IBAN or a masked number, with the bank from a name, IFSC or SWIFT code), else from an account column, else from
@@ -222,7 +245,7 @@ func (p *statementParser) detectCurrency(table *statementTable, mapping types.St
 		for _, column := range []types.StatementColumn{types.StatementColumnCredit, types.StatementColumnDebit, types.StatementColumnAmount, types.StatementColumnBalance} {
 			cell := cols.cell(raw, column)
 			for symbol, code := range currencySymbols {
-				if strings.Contains(cell, symbol) {
+				if p.hasCurrencySymbol(cell, symbol) {
 					counts[code]++
 				}
 			}

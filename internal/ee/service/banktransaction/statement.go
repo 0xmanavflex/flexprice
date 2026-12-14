@@ -141,6 +141,12 @@ var (
 	}
 )
 
+// statementMaxAmount is the first amount bank_transactions.amount (numeric(20,8)) cannot hold.
+var statementMaxAmount = decimal.New(1, 12)
+
+// amountExponentPattern is a number written with an exponent, which no bank statement uses.
+var amountExponentPattern = regexp.MustCompile(`\d\s*E\s*[+-]?\d`)
+
 // statementWorkbook is every sheet of an uploaded file as raw cell text (a CSV or HTML file has one unnamed sheet).
 type statementWorkbook struct {
 	format statementFormat
@@ -715,9 +721,11 @@ type statementColumns struct {
 func (p *statementParser) columns(table *statementTable, mapping types.StatementMapping) statementColumns {
 	index := map[types.StatementColumn]int{}
 	for column, header := range mapping {
+		// The first column with the header, as detection picks it.
 		for i, h := range table.headers {
 			if h == header {
 				index[column] = i
+				break
 			}
 		}
 	}
@@ -745,13 +753,15 @@ func (p *statementParser) detectDateOrder(table *statementTable, mapping types.S
 		}
 		first, _ := strconv.Atoi(match[1])
 		second, _ := strconv.Atoi(match[2])
-		if first > 12 && second > 12 {
-			// A date in neither order (31/13/2026) is unreadable either way and says nothing about the order.
+		readsDayFirst := first >= 1 && first <= 31 && second >= 1 && second <= 12
+		readsMonthFirst := first >= 1 && first <= 12 && second >= 1 && second <= 31
+		if !readsDayFirst && !readsMonthFirst {
+			// A date in neither order (31/13/2026, 32/01/2026) is unreadable either way and says nothing about the order.
 			continue
 		}
 		numeric = true
-		dayFirst = dayFirst || first > 12
-		monthFirst = monthFirst || second > 12
+		dayFirst = dayFirst || !readsMonthFirst
+		monthFirst = monthFirst || !readsDayFirst
 	}
 	switch {
 	case !numeric:
@@ -841,6 +851,8 @@ func (p *statementParser) rows(in statementRowsInput) []types.StatementRow {
 		switch {
 		case !amount.IsPositive():
 			row.Status = types.StatementRowStatusDebitIgnored
+		case amount.GreaterThanOrEqual(statementMaxAmount):
+			row.Status, row.Error = types.StatementRowStatusUnparseable, "amount is too large"
 		case row.Currency == "":
 			row.Status, row.Error = types.StatementRowStatusUnparseable, "no currency"
 		case !p.knownCurrency(row.Currency):
@@ -952,8 +964,10 @@ func (p *statementParser) amount(cols statementColumns, raw []string, format run
 		return value.Abs().Neg(), nil
 	case "CR", "C", "CREDIT", "DEPOSIT":
 		return value.Abs(), nil
+	case "":
+		return value, nil
 	}
-	return value, nil
+	return decimal.Zero, ierr.NewErrorf("unrecognised Dr/Cr value %q", cols.cell(raw, types.StatementColumnDrCr)).Mark(ierr.ErrValidation)
 }
 
 // numberFormat decides the file's decimal separator ('.' or ',') from the amounts that show it; 0 when the file never
@@ -1023,6 +1037,10 @@ func (p *statementParser) parseAmount(s string, format rune) (decimal.Decimal, e
 	}
 	if strings.HasPrefix(text, "-") || strings.HasSuffix(text, "-") || strings.Contains(text, "-") {
 		negative = true
+	}
+	if amountExponentPattern.MatchString(text) {
+		// "1E3" would otherwise read as 13 once the letter is dropped.
+		return decimal.Zero, ierr.NewErrorf("unreadable amount %q", s).Mark(ierr.ErrValidation)
 	}
 
 	digits := p.amountDigits(text)

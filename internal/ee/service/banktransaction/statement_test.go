@@ -246,6 +246,8 @@ func TestStatementParser_Amounts(t *testing.T) {
 		format rune
 	}{
 		{"n/a", '.'},
+		{"1E3", '.'}, // an exponent is no bank's amount; dropping the letter would read 13
+		{"2.5e-2", '.'},
 		{"1,234", 0},        // a thousands group or three decimals: the file must say which
 		{"1.234", 0},        // same
 		{"1,50", '.'},       // a comma in a dot-decimal file must group thousands
@@ -300,11 +302,12 @@ func TestStatementParser_AmbiguousAmountsAreUnparseable(t *testing.T) {
 		"2026-11-20,A," + long + ",,100,USD\n" +
 		"2026-11-20,B,ACME," + strings.Repeat("9", bankLinePayerAccountMax+1) + ",100,USD\n" +
 		"2026-11-20,C,ACME,,100,ABC\n" +
+		"2026-11-20,E,ACME,,1000000000000.00,USD\n" +
 		"2026-11-20,D,ACME,,100,USD\n"
 	rows = statementRows(t, p, "b.csv", []byte(csv), "acct")
-	require.Equal(t, []string{"payer is longer than 255 characters", "payer account is longer than 100 characters", `unknown currency "abc"`, ""},
+	require.Equal(t, []string{"payer is longer than 255 characters", "payer account is longer than 100 characters", `unknown currency "abc"`, "amount is too large", ""},
 		lo.Map(rows, func(r types.StatementRow, _ int) string { return r.Error }))
-	require.Equal(t, types.StatementRowStatusNew, rows[3].Status)
+	require.Equal(t, types.StatementRowStatusNew, rows[4].Status)
 }
 
 // A payer with no letters is a number, not a name: the narration names the payer instead, and an account-shaped
@@ -369,6 +372,9 @@ func TestStatementParser_DateOrder(t *testing.T) {
 	got, ambiguous = order("Date,Narration,Amount\n2026-11-03,A,1.00\n")
 	require.Equal(t, types.StatementDateOrder(""), got, "ISO dates need no order")
 	require.False(t, ambiguous)
+
+	_, ambiguous = order("Date,Narration,Amount\n32/01/2026,BAD,1.00\n03/11/2026,B,1.00\n")
+	require.True(t, ambiguous, "a date that reads in neither order does not vote for day first")
 
 	got, ambiguous = order("Date,Narration,Amount\n2026-11-03,A,1.00\n31/13/2026,BAD,1.00\n")
 	require.Equal(t, types.StatementDateOrder(""), got, "a date that is wrong both ways does not make ISO dates ambiguous")
@@ -460,16 +466,16 @@ func TestStatementParser_RejectsForgedXLSX(t *testing.T) {
 	_, err := p.read("ok.xlsx", data)
 	require.NoError(t, err)
 
-	// Parts that unpack past the budget together are refused, however small the upload.
+	// Parts each under the budget that unpack past it together are refused, however small the upload.
 	big := strings.Repeat("A", xlsxMaxUnpackedBytes/2)
 	data = zipParts(t, map[string]string{
-		"xl/sharedStrings.xml":     "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>" + big + "</t></si><si><t>" + big + "</t></si></sst>",
-		"xl/worksheets/sheet1.xml": `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>`,
+		"xl/sharedStrings.xml":     "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>" + big + "</t></si></sst>",
+		"xl/worksheets/sheet1.xml": `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>` + big + `</t></is></c></row></sheetData></worksheet>`,
 	})
 	require.Less(t, len(data), types.MaxBankStatementBytes)
 	_, err = p.read("bomb.xlsx", data)
-	require.Error(t, err)
 	require.True(t, ierr.IsValidation(err), "%v", err)
+	require.Contains(t, cerrors.FlattenHints(err), "unpacks to more than")
 
 	// A number too large to write out is not expanded.
 	require.Equal(t, "#NUM!", p.normalizeNumber("1E999999999"))
@@ -646,9 +652,16 @@ func TestStatementParser_HeaderVariants(t *testing.T) {
 	}
 
 	// An unsigned amount takes its sign from the Dr/Cr column.
-	csv := "Tran Date,PARTICULARS,Amount,DR/CR,Currency\n2026-11-20,NEFT CR HOOLI,2000.00,CR,INR\n2026-11-21,ATM WDL,500.00,DR,INR\n"
+	csv := "Tran Date,PARTICULARS,Amount,DR/CR,Currency\n2026-11-20,NEFT CR HOOLI,2000.00,CR,INR\n2026-11-21,ATM WDL,500.00,DR,INR\n" +
+		"2026-11-22,ATM WDL,100.00,DR. WITHDRAWAL,INR\n"
 	rows := statementRows(t, p, "axis.csv", []byte(csv), "acct")
-	require.Equal(t, []string{"2000", "-500"}, lo.Map(rows, func(r types.StatementRow, _ int) string { return r.Amount }))
+	require.Equal(t, []string{"2000", "-500", ""}, lo.Map(rows, func(r types.StatementRow, _ int) string { return r.Amount }))
+	require.Equal(t, types.StatementRowStatusUnparseable, rows[2].Status, "a Dr/Cr value it cannot read is never a credit")
+
+	// Two columns with one header: the first is read, as detection picked it.
+	csv = "Date,Narration,Credit,Credit,Currency\n2026-11-20,NEFT CR HOOLI,100.00,5.00,INR\n"
+	rows = statementRows(t, p, "twice.csv", []byte(csv), "acct")
+	require.Equal(t, "100", rows[0].Amount)
 }
 
 // The header row picker's rows: metadata above the header, blank rows skipped but counted, cells trimmed and bounded.
@@ -857,6 +870,8 @@ func TestStatementParser_DetectsTheCurrency(t *testing.T) {
 		{"ICICI account line", []string{"Date", "Narration", "Credit"}, [][]string{{"Account Number: 001234567890 ( INR ) - SAMPLE"}}, [][]string{{"2026-11-20", "X", "1"}}, types.DetectedCurrency{Value: "inr", Source: types.CurrencySourceHeader}},
 		{"rupee symbol", []string{"Date", "Narration", "Credit"}, nil, [][]string{{"2026-11-20", "X", "₹ 1,234.50"}}, types.DetectedCurrency{Value: "inr", Source: types.CurrencySourceSymbol}},
 		{"ISO code in amounts", []string{"Date", "Narration", "Amount"}, nil, [][]string{{"2026-11-20", "X", "EUR 1.234,50"}}, types.DetectedCurrency{Value: "eur", Source: types.CurrencySourceSymbol}},
+		{"dollar sign", []string{"Date", "Narration", "Credit"}, nil, [][]string{{"2026-11-20", "X", "$ 12.00"}, {"2026-11-21", "X", "US$12.00"}}, types.DetectedCurrency{Value: "usd", Source: types.CurrencySourceSymbol}},
+		{"another country's dollar is not usd", []string{"Date", "Narration", "Credit"}, nil, [][]string{{"2026-11-20", "X", "C$ 12.00"}}, types.DetectedCurrency{Source: types.CurrencySourceNone}},
 		{"nothing", []string{"Date", "Narration", "Credit"}, [][]string{{"Statement"}}, [][]string{{"2026-11-20", "X", "1.00"}}, types.DetectedCurrency{Source: types.CurrencySourceNone}},
 	}
 	for _, tt := range tests {
@@ -910,6 +925,25 @@ func TestStatementParser_LegacyAndDisguisedFormats(t *testing.T) {
 		require.Equal(t, "Transactions", table.sheet, "the worksheet holding the table, after a summary sheet")
 		require.Equal(t, []string{"Value Date", "Description", "", "Credit"}, table.headers)
 		require.Equal(t, [][]string{{"2026-11-20", "WIRE IN HOOLI INC", "", "2000.5"}}, table.rows)
+	})
+
+	t.Run("XML Spreadsheet with a cell merged across columns", func(t *testing.T) {
+		xml := `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+<Worksheet ss:Name="Transactions"><Table>
+<Row><Cell><Data ss:Type="String">Value Date</Data></Cell><Cell ss:MergeAcross="1"><Data ss:Type="String">Description</Data></Cell><Cell><Data ss:Type="String">Credit</Data></Cell><Cell><Data ss:Type="String">Balance</Data></Cell></Row>
+<Row><Cell><Data ss:Type="DateTime">2026-11-20T00:00:00.000</Data></Cell><Cell ss:MergeAcross="1"><Data ss:Type="String">WIRE IN HOOLI INC</Data></Cell><Cell><Data ss:Type="Number">25</Data></Cell><Cell><Data ss:Type="Number">125</Data></Cell></Row>
+</Table></Worksheet></Workbook>`
+		table, _ := read("statement.xls", []byte(xml))
+		require.Equal(t, []string{"Value Date", "Description", "", "Credit", "Balance"}, table.headers)
+		require.Equal(t, [][]string{{"2026-11-20", "WIRE IN HOOLI INC", "", "25", "125"}}, table.rows)
+	})
+
+	t.Run("XML Spreadsheet whose gaps spread over too many cells", func(t *testing.T) {
+		row := `<Row><Cell ss:Index="256"><Data ss:Type="String">x</Data></Cell></Row>`
+		xml := `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">` +
+			`<Worksheet ss:Name="A"><Table>` + strings.Repeat(row, statementMaxRows*xmlSpreadsheetCellsPerRow/256+1) + `</Table></Worksheet></Workbook>`
+		_, err := p.readXMLSpreadsheet([]byte(xml))
+		require.True(t, ierr.IsValidation(err), "%v", err)
 	})
 
 	t.Run("XLSX saved as .xls", func(t *testing.T) {

@@ -132,8 +132,10 @@ func (p *statementParser) readXMLSpreadsheet(data []byte) ([]types.StatementShee
 		return nil, ierr.NewError("xml spreadsheet has no worksheet").WithHint("The XML spreadsheet has no worksheet").Mark(ierr.ErrValidation)
 	}
 	sheets := make([]types.StatementSheet, 0, min(len(doc.Worksheets), statementMaxSheets))
+	// ss:Index can spread a few bytes of XML over many cells: the whole workbook gets one cell budget.
+	cellBudget := statementMaxRows * xmlSpreadsheetCellsPerRow
 	for _, worksheet := range doc.Worksheets[:min(len(doc.Worksheets), statementMaxSheets)] {
-		records, err := p.xmlSpreadsheetRecords(worksheet.Rows)
+		records, err := p.xmlSpreadsheetRecords(worksheet.Rows, &cellBudget)
 		if err != nil {
 			return nil, err
 		}
@@ -142,18 +144,22 @@ func (p *statementParser) readXMLSpreadsheet(data []byte) ([]types.StatementShee
 	return sheets, nil
 }
 
+// xmlSpreadsheetCellsPerRow is the average row width the workbook's cell budget allows.
+const xmlSpreadsheetCellsPerRow = 16
+
 // xmlSpreadsheetRow is one row of an XML Spreadsheet 2003 worksheet.
 type xmlSpreadsheetRow struct {
 	Cells []struct {
-		Index string `xml:"Index,attr"`
-		Data  struct {
+		Index       string `xml:"Index,attr"`
+		MergeAcross string `xml:"MergeAcross,attr"`
+		Data        struct {
 			Type  string `xml:"Type,attr"`
 			Value string `xml:",chardata"`
 		} `xml:"Data"`
 	} `xml:"Cell"`
 }
 
-func (p *statementParser) xmlSpreadsheetRecords(rows []xmlSpreadsheetRow) ([][]string, error) {
+func (p *statementParser) xmlSpreadsheetRecords(rows []xmlSpreadsheetRow, cellBudget *int) ([][]string, error) {
 	if len(rows) > statementMaxRows {
 		return nil, ierr.NewErrorf("worksheet has %d rows", len(rows)).
 			WithHintf("A statement can have up to %d rows; split the file", statementMaxRows).
@@ -188,6 +194,23 @@ func (p *statementParser) xmlSpreadsheetRecords(rows []xmlSpreadsheetRow) ([][]s
 				value = p.normalizeNumber(value)
 			}
 			record = append(record, value)
+			// A cell merged across columns takes them: the next cell starts after the merge.
+			if merged, err := strconv.Atoi(cell.MergeAcross); err == nil && merged > 0 {
+				if len(record)+merged > statementMaxColumns {
+					return nil, ierr.NewErrorf("row has more than %d columns", statementMaxColumns).
+						WithHintf("A statement can have up to %d columns", statementMaxColumns).
+						Mark(ierr.ErrValidation)
+				}
+				for range merged {
+					record = append(record, "")
+				}
+			}
+		}
+		*cellBudget -= len(record)
+		if *cellBudget < 0 {
+			return nil, ierr.NewError("xml spreadsheet has too many cells").
+				WithHintf("A statement can have up to %d rows; split the file", statementMaxRows).
+				Mark(ierr.ErrValidation)
 		}
 		records = append(records, record)
 	}
