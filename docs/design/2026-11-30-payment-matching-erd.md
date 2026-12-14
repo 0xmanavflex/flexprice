@@ -1,10 +1,11 @@
-# Transactions: Bank Statement Matching — Design ERD
+# Cash application: bank statement matching — design
 
-Status: Implemented on `dev-payment` · Owner: Transactions · Last updated: 2026-12-04
+Status: Implemented on `dev-payment` (PR #3651) · Owner: Cash application · Last updated: 2026-12-14
 
-Scope: the Transactions surface. Bank statement lines are imported, matched to a customer and that customer's
-invoices, and confirmed by a person into payments, invoices and wallets. Payments that already name their invoice
-(gateways, payment links, Record payment, API) are matched by the system and only listed.
+Scope: Cash application, the Transactions tab. It holds bank statement lines only: they are imported, matched to a
+customer and that customer's invoices, and confirmed, by a person or by auto-apply, into payments, invoice balances
+and wallet credit. Payments that already name their invoice (gateways, payment links, Record payment, API) are not
+part of it; they are listed on the separate Payments tab.
 
 ---
 
@@ -23,8 +24,10 @@ Goals:
 - Stage every credit as a bank line; suggest a customer and a split; never move money before a person confirms.
 - Confirm writes payments, invoice balances and wallet credit in one transaction; undo reverses it while every effect
   is still internal.
-- One Transactions list: every bank line and every payment that arrived without one, with per-currency totals.
+- One Transactions list of bank lines with per-currency totals; payments stay on the Payments tab.
 - AI reads every imported line to name the payer, with rules as the fallback.
+- Optional auto-apply: an environment can let exact matches confirm without a person.
+- Every refusal says in plain words what to change; no validator or parser text reaches the person.
 
 Non-goals:
 
@@ -66,7 +69,7 @@ Payments never go through matching: classify, the AI, the rematch on invoice cha
 | | `suggested_customer_id`, `suggested_split` | where matching would put the money |
 | | `match_evidence` | JSON: `customer_source`, `customer_signals`, `reasons`, `ai_status`, `ai`, `confidence`, `rule_fired`, `candidates`, `payer_guessed`, `displaced_by`, `auto_applied`, `auto_apply_error` |
 | Person's choice (frozen once CONFIRMED) | `customer_id`, `split` | the customer and split to confirm |
-| | `confirmed_by`, `confirmed_at` | set on confirm, cleared on undo; responses add `confirmed_by_name` (the user's name, else email; "Bank auto-apply" for the system) and `ignore.by_name`, read once per page |
+| | `confirmed_by`, `confirmed_at` | set on confirm, cleared on undo; responses add `confirmed_by_name` (the user's name, else email; "Bank auto-apply" for the system) and `ignore {by, by_name, at}` for an IGNORED or DUPLICATE line (a duplicate's reason is empty), read once per page |
 
 A split is `{lines: [{invoice_id, amount}], credit_amount, written_off_amount}`; the parts add up to the line's amount.
 
@@ -75,11 +78,14 @@ A split is `{lines: [{invoice_id, amount}], credit_amount, written_off_amount}`;
 
 **`customer_aliases`**: `customer_id`, `kind` (`ACCOUNT`, `NAME`), `value_normalized`, `source_type`
 (`BANK_TRANSACTION`), `source_id` (the line). One published alias per kind and value. Learned on confirm (the payer
-account; a name only from a payer column and never a generic one); the latest confirmation wins; undo turns the
-line's aliases off. A name is stored as `customerdirectory.NormalizeName` gives it (lower case, punctuation as
+account; a name of at least three letters only from a payer column and never a generic one); the latest
+confirmation wins: another customer's alias for the value is turned off and the new one saved in one transaction, and
+a second confirmation for the same customer moves the alias's `source_id` to that line. Undo turns off only the
+aliases whose `source_id` is the undone line, so an alias a later confirmation taught again stays. A name is stored as `customerdirectory.NormalizeName` gives it (lower case, punctuation as
 spaces, trailing legal suffixes dropped), the same normalizer the contract customer match and the name stage use.
 
-**Setting `bank_statement_accounts`** remembers each bank account's mapping, date order and currency, keyed by the
+**Setting `bank_statement_accounts`** remembers each bank account's mapping, date order and currency (merged under a
+lock from the stored row, never a cached copy), keyed by the
 account key. The account key is `acct:` + 32 hex of the whole normalized account number (digits, masked digits as `X`,
 or the IBAN) when the statement states one, else the label in lower case; only `XXXX` + the last four digits is shown or
 stored, so two accounts ending in the same digits stay apart. Digits in a file name count only as a run of nine or more
@@ -174,7 +180,8 @@ flowchart LR
 ```
 
 - Preview and commit read the same file with the same choices. Commit requires date, narration and amount columns,
-  an account and a confirmed date order; caps files at 10 MB and 50,000 rows; marks rows already present
+  an account and a confirmed date order; caps files at 10 MB (a larger upload is a 400 "The file is over 10 MB; split the
+  statement or export a shorter period") and 50,000 rows; marks rows already present
   `ALREADY_IMPORTED` (fingerprint) or `CONFLICT` (transaction key, also a second row of the same file); writes each
   `NEW` row as a PENDING line; remembers the account's settings. Preview and commit report `new_lines` (the `NEW`
   rows) and, when this same file (by `content_sha256`) was imported before, `already_imported_file`
@@ -190,7 +197,8 @@ flowchart LR
   stand for an `UNPARSEABLE` row of the file (keeping its index, once). Any other is appended after the file's rows.
   Each is a `NEW` row with `entered: true`, fingerprinted like a parsed row, so it dedupes and is written and classified
   the same way; a line that cannot be a credit is a 400.
-- Date order: the person picks it (DAY_FIRST or MONTH_FIRST); requested beats saved beats detected, and a guess must be
+- Date order: the person picks it (DAY_FIRST or MONTH_FIRST; any other value is a 400 "date_order is DAY_FIRST or
+  MONTH_FIRST"); requested beats saved beats detected, and a guess must be
   confirmed. A row whose date does not read in the chosen order is `UNPARSEABLE` ("unreadable date") but keeps its
   amount, so `unreadable_credits` (and `unreadable_count`/`unreadable_amount` per currency) counts unreadable credits
   apart from other unreadable rows. When the other order reads credits the chosen one cannot, preview returns
@@ -200,7 +208,8 @@ flowchart LR
 - Header row: among the first 60 rows, the one naming a date and an amount column that maps the most columns, with a
   narration column counting extra; the first wins a tie, so a summary row ("Statement Date | Total Amount") loses. A
   plain "Name" header is the payer only when no payer header (payer, counterparty, remitter, beneficiary) matched,
-  never "Account Name", "Bank Name" or "Branch Name".
+  never "Account Name", "Bank Name" or "Branch Name". The preview returns those same 60 rows (each cell cut at 200
+  characters) for picking the header by hand, so any row detection may pick can be picked.
 - Readers: XLSX with excelize (`xuri/excelize/v2`), CSV, HTML tables and XML Spreadsheet 2003 files (both often saved
   as .xls by Indian banks) with our own readers. The server does not read a legacy binary .xls (Excel 97-2003, OLE2):
   the console converts it to .xlsx in the browser before upload, and an OLE2 file that reaches the server is a 400
@@ -217,8 +226,9 @@ flowchart LR
 ## 6. Matching
 
 Every PENDING line is walked in value-date order, so two lines are never proposed the same invoice. IGNORED,
-DUPLICATE and CONFIRMED lines are left alone. Before the stages: an earlier pending line with the same amount, date
-and narration gives `DUPLICATE_SUSPECT`; a narration that reads as a tax refund or bank interest gives
+DUPLICATE and CONFIRMED lines are left alone. Before the stages: an earlier pending line with the same currency,
+amount, date, narration and bank transaction key gives `DUPLICATE_SUSPECT` (two lines the bank keyed apart are two
+payments); a narration that reads as a tax refund or bank interest gives
 `NOT_CUSTOMER_PAYMENT`.
 
 ### 6.1 Stage A — identify the customer
@@ -231,7 +241,7 @@ Every signal is collected.
 | 2 | `alias` | a learned alias: account, then name |
 | 3 | `reference` | invoice numbers in the narration (open or recently paid) belong to one customer; otherwise those the AI read |
 | 4 | `ai` | the AI's pick, which must be an existing customer |
-| 5 | `name` | the payer name, or its leading words, equals exactly one customer's name; candidates are the invoices' customers plus, in one bounded query per run (at most 1,000), the customers whose name starts with a payer's first word, so a customer with no open invoice is still recognised |
+| 5 | `name` | the payer name, or its leading words, equals exactly one customer's name; candidates are the invoices' customers plus, in one bounded query per run (at most 1,000), the customers whose name starts with a payer's first word, so a customer with no open invoice is still recognised. When that cap cuts a first word's customers short, an unread namesake could exist, so a payer name starting with that word names no one by itself (aliases and references still do); a first word under the minimum prefix length is not looked up, so such a payer is recognised only through the invoices' customers or an alias |
 
 Agreeing signals give the strongest one's customer. Signals 2–5 naming different customers give `CUSTOMER_UNCLEAR`; no
 signal gives `UNKNOWN_CUSTOMER`. Neither carries invoice candidates. Invoice amounts never pick the customer.
@@ -249,9 +259,12 @@ signal gives `UNKNOWN_CUSTOMER`. Neither carries invoice candidates. Invoice amo
 | 7 | no open invoice | `NO_MATCHING_INVOICE`; "earlier payments already pay…" when earlier lines of the run reserved them |
 
 Within one run, lines are classified oldest first, and a result that pays invoices in full (`EXACT_MATCH`,
-`MULTIPLE_INVOICES`, `OVERPAYMENT`, or `LIKELY_MATCH`, the capped form of the first two) reserves them: a later line
-naming one is a `DOUBLE_PAYMENT`, and the amount rules no longer offer it. `AMBIGUOUS_MATCH` and `PARTIAL_PAYMENT`
-reserve nothing.
+`MULTIPLE_INVOICES`, `OVERPAYMENT`, or `LIKELY_MATCH`, the capped form of the first two) on firm evidence reserves
+them: a later line naming one is a `DOUBLE_PAYMENT`, and the amount rules no longer offer it. Firm evidence is an
+invoice number written in the narration, or a customer recorded on the payment or learned as an alias. A guess (payer
+name, the AI's pick, invoice digits only, an amount alone) reserves nothing, so a later line that names the invoice is
+matched to it; confirming either line re-suggests the other (§9). `AMBIGUOUS_MATCH` and `PARTIAL_PAYMENT` reserve
+nothing.
 
 **A customer a person chose that the matcher did not find.** When the customer comes from `payment` and none of the
 matcher's own signals (alias, payer name, invoice number, AI) names the same customer, the matcher does not decide
@@ -266,15 +279,21 @@ the split is suggested as usual.
 
 - `EXACT_MATCH` and `MULTIPLE_INVOICES` need a customer from `payment` or a written `reference`; otherwise they cap at
   `LIKELY_MATCH`. Confidence by rule: `REFERENCE` 0.95, `ALIAS` 0.90, `DUPLICATE` 0.80, `SUBSET` 0.75, `AMOUNT` 0.70,
-  `AI` 0.60, `NONE` 0. `classification_version` is `v4`.
+  `AI` 0.60, `NONE` 0. A reference found only by its digits is a `LIKELY_MATCH` at 0.80. `classification_version` is `v4`.
 - `suggested_split` is built for EXACT, LIKELY, MULTIPLE, PARTIAL and OVERPAYMENT: the candidates' amounts, and the
   rest of the line as `credit_amount`. Verdicts that need a person suggest none.
 - Needs review is every PENDING line, whatever its classification (`UNKNOWN_CUSTOMER` and `NO_MATCHING_INVOICE`
   included): each one waits for a person.
-- An invoice finalized or voided re-classifies that customer's pending lines.
+- An invoice finalized or voided re-classifies that customer's pending lines, only those an import has already
+  classified (a line still waiting for its import's classification is left to the import, which asks the AI). The run
+  reads only that customer's invoices, so a line it cannot judge alone is matched again against the whole environment:
+  a line whose narration names another customer's finalized invoice (its numbered words looked up environment-wide,
+  bounded; a word past the bound counts as naming one), a line it would move off the scoped customer, and a line whose
+  displacement no longer resolves. No stale suggestion stays confirmable.
 - A suppressed customer (`status = suppressed`, not readable through the customer repository) is never suggested:
   aliases naming one and invoices of one are dropped before classifying, and the AI directory reads customers through
-  the same guard.
+  the same guard. A person's choice of one stays saved but adds no signal and is not replaced by another payer; a stored
+  AI answer naming one keeps only its invoice references.
 
 ## 7. AI
 
@@ -285,7 +304,10 @@ the split is suggested as usual.
   `openrouter.zdr`, `provider.zdr`. Calls are logged without request or response bodies: status, latency, request id,
   and the model per completion.
 - Every line of an import: up to `payment_ai_concurrency` calls at once, `payment_ai_retries` retries, each bounded by
-  the agent timeout; per environment `payment_calls_per_hour` and `payment_cost_usd_per_day`.
+  the agent timeout; per environment `payment_calls_per_hour` and `payment_cost_usd_per_day`. The daily cost is a stop
+  threshold, checked before each call against the cost recorded so far: calls already in flight when it is reached
+  still finish, so a day can end slightly above it.
+- Invoice references the AI returns are trimmed and de-duplicated before the cap on how many are kept.
 - `match_evidence.ai_status` is `OK`, `FAILED`, `TIMED_OUT`, `SKIPPED_BUDGET` or `NOT_CONFIGURED`. Anything but `OK`
   classifies by rules only; `ai_status` says so and nothing is added to `reasons` (rows stored earlier may still carry
   "AI unavailable; customer found by rules only"). A failed call never fails the run.
@@ -296,14 +318,19 @@ the split is suggested as usual.
   again. A cached customer no longer in the directory is dropped from the answer.
 - When an invoice is finalized or voided, after the commit, its customer is signalled to the environment's
   `BankTransactionRematchWorkflow` (ID `bank-transaction-rematch-<tenant>-<environment>`, started by the signal when
-  none is open, and only while the environment has pending lines). It gathers customers for 2 s, matches their
+  none is open). The signal is sent only when the customer has a line it could change: a PENDING line chosen or
+  suggested for that customer, or a PENDING line with no customer yet (one indexed row at most); otherwise nothing
+  starts. It gathers customers for 2 s, matches their
   pending lines again in one `RematchBankTransactions` activity (rules and stored AI answers, then auto-apply), repeats
   while more arrive, ends after a quiet gather and continues as new after 100 rematches. A failed rematch is logged and
-  left; the next change or a Resume puts it right. With Temporal off, nothing is rematched.
+  left: Resume does not redo it (Resume re-runs only unclassified lines, older rule versions and retryable AI
+  answers); the customer's next rematch, or a person's edit of the line, puts it right. With Temporal off, nothing is
+  rematched.
 
 ## 8. Import progress
 
-`GET /bank-transactions/imports/{content_sha256}/progress` (404 when the file created no lines) returns `state`
+`GET /bank-transactions/imports/{content_sha256}/progress` (404 when the file created no lines; counts are read from
+the writer, so a poll right after the commit never sees a lagging replica) returns `state`
 (`running`, `ready`, `interrupted`), five steps (`reading_file`, `saving_transactions`, `identifying_customers`,
 `matching_invoices`, `ready_for_review`; each `queued`, `working` or `done` with done, total and percent, 0 percent
 while queued), `ai` counts, classification `counts` of the lines still pending, and `eta_seconds` while running.
@@ -317,14 +344,16 @@ while queued), `ai` counts, classification `counts` of the lines still pending, 
   `ClassifyBankStatement` (rules, then auto-apply), each with a heartbeat and retries; both change only pending lines,
   and auto-apply confirms only a line still pending, so a retried activity never confirms twice. The workflow's memo
   holds the run's start and line count, so progress on every pod shows the same state and ETA; a running file is
-  one whose workflow is open.
+  one whose workflow is open. Temporal is asked with a 2 s deadline; when it cannot be reached the file shows as not
+  running (its lines not `processing`), the error is logged, and the list and progress still answer.
 - `processing` is true on a pending, unclassified line whose file has a run in flight; such lines stay out of the
   Needs review tab until classified.
 - Resume (`POST …/classify`, 202) re-runs pending lines with no classification, and pending lines no person edited (no
   customer or split chosen) that were classified by an older version or whose `ai_status` is `FAILED`, `TIMED_OUT` or
   `SKIPPED_BUDGET` (only while the AI is configured; `NOT_CONFIGURED` is never retried). Such a suggestion is cleared
   first, only while it is still the one Resume read; the AI is asked again within the hourly allowance and cache, and
-  auto-apply runs after the run as usual. The Resume response's `ai_retried` counts the lines asked again; progress's
+  auto-apply runs after the run as usual. The Resume response's `ai_retried` counts the lines cleared and queued for a fresh AI call (accepted work, not
+  calls made: the allowance can still skip one, and the `ai` block counts the calls as they happen); progress's
   `ai.retryable` counts exactly the lines Resume would ask again (no person's choice, a retryable AI status), and is 0
   while the AI is not configured.
 - `eta_seconds` is extrapolated from the running run's own lines, never from lines an earlier run finished.
@@ -334,39 +363,54 @@ while queued), `ai` counts, classification `counts` of the lines still pending, 
 **Confirm** (one transaction). Customer and split come from the request, else the saved choice, else the suggestion.
 Locks are taken in one order: the line, its invoices by id, then the wallet.
 
-1. Validate the split: positive amounts, no repeated invoice, parts add up; each invoice the customer's, finalized, in
-   the line's currency and owing at least its amount (re-checked under the invoice lock); not gated by an open checkout
-   session.
-2. Per invoice: a SUCCEEDED `OFFLINE` payment (`bank_transaction_id`, `succeeded_at` = value date), applied through
-   `ReconcilePaymentStatus` with the status a gateway would set; an invoice it settles gets `paid_at` = value date.
-3. `credit_amount`: a `WALLET` payment into the customer's prepaid wallet (created when missing) and a wallet credit
-   (`PURCHASED_CREDIT_DIRECT`, referencing the payment).
+1. Validate the split: positive amounts, no repeated invoice, parts add up; every invoice amount, credit and
+   write-off no finer than the currency (a finer one is a 400 "Round each amount to N decimal places"; `POST
+   /payments` applies the same rule); each invoice the customer's, finalized, in the line's currency and owing at least
+   its amount (re-checked under the invoice lock); not gated by an open checkout session.
+2. Per invoice: a SUCCEEDED `OFFLINE` payment (`bank_transaction_id`, `succeeded_at` = its `created_at`, the confirm
+   time), applied through `ReconcilePaymentStatus` with the status a gateway would set; an invoice it settles gets
+   `paid_at` = value date. The day the money arrived lives on the line (`value_date`), not on the payment.
+3. `credit_amount`: a `WALLET` payment into the customer's prepaid wallet (created when missing), with `succeeded_at`
+   = its `created_at` too, and a wallet credit (`PURCHASED_CREDIT_DIRECT`, referencing the payment).
 4. `written_off_amount` stays on the line; no payment.
 5. The line becomes CONFIRMED with `confirmed_by` and `confirmed_at` (audit action `bank_transaction.confirmed`).
 
-In the same transaction, every other PENDING line whose suggestion (split or candidates) names an invoice this
-confirmation pays is suggested again against what the invoices now owe. A line left with no invoice stays with its
+After the commit, best effort (a failure is logged; the confirmation stands), every other PENDING line whose
+suggestion (split or candidates) names an invoice this confirmation pays is suggested again against what the invoices
+now owe. A line left with no invoice stays with its
 customer as `DOUBLE_PAYMENT`, with `match_evidence.displaced_by` (`bank_transaction_id`, `value_date`, `invoice_ids`)
 and the reason "<invoices> already paid by the bank line of <date>; check whether this is a second
-payment"; later re-classifications keep it while no invoice is found. A split paying an invoice more than it owes is a
-409 ("Put no more on an invoice than it owes; keep the rest as credit or write it off"), checked again under the
-invoice lock, in `confirm-batch` too.
+payment"; later re-classifications keep it while no invoice is found and the paying line stays confirmed; once that line is
+pending again, the displacement is dropped. A split paying an invoice more than it is for
+is a 400 ("Put no more on an invoice than it owes; keep the rest as credit or write it off"); one that fit but no
+longer does because other payments reduced what it owes is a 409 with the same hint, checked again under the invoice
+lock, in `confirm-batch` too.
 
-After commit: payment journals and alias learning. Confirming a CONFIRMED line with the same or no choice returns it
+After commit: payment journals, alias learning (the latest confirmation of a payer wins, §4.1), and the payment
+service's transition record and `payment.created` webhook for each payment written. Confirming a CONFIRMED line with the same or no choice returns it
 unchanged; another customer or split is 409 (a split naming an invoice twice is never the same). `confirm-batch`
 confirms exact suggestions, one transaction each, optionally only in one `currency`; each line is checked again under
 its lock and skipped when it is no longer a PENDING exact suggestion. It needs `ids` or `received_from`/`received_to`
-(400 otherwise). Payment idempotency keys are `btxn:` + 40 hex over the line and the confirmation's destination, so
+(400 otherwise). One request confirms at most 500 lines and sets `has_more` when more qualify. `received_to` is exclusive, as in
+the grid. A failed item carries
+the error's customer-facing hint, never its internal text; the full error is logged. `dry_run: true` writes nothing
+on every path, exact or auto-apply: it returns `would_confirm`, the items and `by_currency` (always an array), counted
+to the same 500 cap with `has_more`. Payment idempotency keys are `btxn:` + 40 hex over the line and the confirmation's destination, so
 they fit `payments.idempotency_key` (`varchar(50)`); a test checks every generated value against its column size.
 
-**Undo** (`reopen` on a CONFIRMED line, one transaction) is refused with 409 when any payment the line wrote, or any
-invoice it paid, is synced to an external provider (has an integration mapping); when any of its payments is no longer
-SUCCEEDED or OVERPAID; when an invoice it paid is VOIDED (voiding moved that invoice's payments to the wallet, so undo
-would pay the money twice); or when the wallet credit is partly spent. `can_undo` and `undo_blocked_reason` show every
+**Undo** (`reopen` on a CONFIRMED line, one transaction) is refused with 409, and the first reason that applies to a
+payment is the one shown, in this order: a payment no longer SUCCEEDED or OVERPAID; an invoice it paid is VOIDED
+(voiding moved that invoice's payments to the wallet, so undo would pay the money twice; named before the refund the
+void caused); a non-failed refund names the payment; the payment, then the invoice, is synced to an external provider
+(has an integration mapping), named by its display name ("synced to QuickBooks; undo it there first"); the invoice has
+a refunded amount; the wallet credit is partly spent. A refund or other change landing between the read and the void
+is a 409 too (below). `can_undo` and `undo_blocked_reason` show every
 one of these; the spent credit is checked again under the wallet lock. Otherwise it takes each payment's amount off its invoice, debits the wallet credit (`MANUAL_BALANCE_DEBIT`),
-voids the payments (metadata `bank_transaction_undone`), and returns the line to PENDING with its choice kept. In the
-same transaction the customer's pending lines, this one included, are suggested again, so a line it displaced points
-at the reopened invoice once more. The
+voids the payments (metadata `bank_transaction_undone`) by compare-and-set on their status, so a refund or other
+change that lands meanwhile makes undo a 409 instead of being overwritten, and sends `payment.updated` after commit, and returns the line to PENDING with its choice kept. After the commit, best effort, the
+aliases this confirmation taught are forgotten (an alias a later confirmation taught again stays, §4.1) and then the
+customer's pending lines, this one included, are suggested again, so a line it displaced points at the reopened
+invoice once more. The
 reason goes in `ignore_reason`; the audit log records `bank_transaction.reversed` with who and when. What the invoices
 becoming paid triggered is not reversed.
 
@@ -397,17 +441,29 @@ idempotency keys, after-commit effects, displaced-suggestion refresh); the rule 
 lock, and a line that no longer qualifies there is skipped. So a later line naming an invoice an earlier one paid is
 re-suggested before it is judged, and no invoice is paid twice. The run acts as the system actor `bank_auto_apply`
 ("Bank auto-apply" in the audit log), so `confirmed_by`, and `created_by`/`updated_by` on the line and its payments,
-are that actor, never the uploader. The line records `match_evidence.auto_applied`. A line auto-apply cannot confirm stays PENDING with `match_evidence.auto_apply_error` set to a
+are that actor, never the uploader. The line records `match_evidence.auto_applied`; a person's later confirmation (after an undo, or of a line auto-apply
+could not confirm) clears `auto_applied` and `auto_apply_error`. When saving one suggestion fails mid-run, the lines
+already saved are still auto-applied. A line auto-apply cannot confirm stays PENDING with `match_evidence.auto_apply_error` set to a
 fixed reason (only that field changes, under the line's lock); a failure never fails the run. Undo is the same as for a
 person's confirmation.
 
-**Ignore, duplicate, reopen.** A PENDING line can be ignored (reason required) or marked a duplicate of another line;
-reopen clears the mark. Audit actions `bank_transaction.ignored`, `.marked_duplicate`, `.reopened`.
+**Edit.** `PUT /bank-transactions/{id}` saves a customer and split; a split saved with no customer chosen keeps the
+customer it was checked against, so it stays valid when the suggestion changes. A split a person saved is theirs to
+confirm: `confirm-batch` never confirms it, even on an exact match. Choosing a customer suggests the line again
+for that customer after the commit, as in §6.2: its candidates are that customer's open invoices and no split is
+proposed, so the person enters the amounts.
+
+**Ignore, duplicate, reopen.** A PENDING line can be ignored (reason required: an empty one is a 400 "Give a reason") or marked a duplicate of another line;
+a line already marked a duplicate cannot be named as the original (400); reopen clears the mark. Audit actions `bank_transaction.ignored`, `.marked_duplicate`, `.reopened`.
 
 **Payments a line wrote** change only through the line: `PUT /payments/{id}` with a new status and
 `DELETE /payments/{id}` are 409 ("This payment came from a bank line; undo the bank line instead."). Metadata stays
 editable, but the `bank_transaction_undone` marker is kept as it was. Refunds stay allowed and then block undo.
 Provider mark-paid, queued after the commit, reads the invoice again and is skipped when an undo reopened it.
+
+**Invoice payment status.** `ReconcilePaymentStatus` with `PENDING` and an amount that, with earlier payments,
+covers the invoice settles it (SUCCEEDED or OVERPAID, `paid_at`) whatever status the provider reported. Open payment
+links are voided, like the provider mark-paid, only while the invoice is still paid when the after-commit hook runs.
 
 **After-commit side effects.** Called inside a caller's transaction, `ReconcilePaymentStatus` runs its effects
 (subscription activation, purchased credit, provider mark-paid, payment links, `invoice.update.payment`) after the
@@ -425,8 +481,8 @@ unaffected.
 | POST | `/bank-transactions/confirm-batch` (`ids`, `received_from`, `received_to`, `currency`, `auto_apply`, `dry_run`) | bulk |
 | POST, GET | `/bank-transactions/imports/preview`, `/commit`, `/{sha}/progress`, `/{sha}/classify` | import |
 | GET | `/bank-transactions/imports` | statement files, newest first, grouped from bank lines: `content_sha256`, `file_name` (the name at first import), `first_imported_at`, `lines`, `pending`, `currencies`; paginated |
-| GET | `/invoices/{id}/payment-candidates` | pending lines in the invoice's currency that could pay it, at most 50 |
-| GET, DELETE | `/customer-aliases`, `/customer-aliases/{id}` | aliases |
+| GET | `/invoices/{id}/payment-candidates` | pending lines in the invoice's currency that could pay it, at most 50; none for purchased credit (paid through its checkout), and never a tax refund or bank interest |
+| GET, DELETE | `/customers/aliases`, `/customers/aliases/{id}` | aliases (`customer_id`, `limit`, `offset`) |
 | GET | `/payments` | existing list, plus the `bank_transaction_id` field and filter |
 
 Each `/transactions` row carries `customer` (chosen, else suggested) and `bank_transaction`. The summary, under every filter but `view`, has tab counts (`all`, `needs_review`, `matched`, `excluded`), per-currency
@@ -434,7 +490,10 @@ Each `/transactions` row carries `customer` (chosen, else suggested) and `bank_t
 never summed across currencies. `auto_match`, per currency, counts the customer payments among the bank lines (lines
 not ignored, not duplicates and not `NOT_CUSTOMER_PAYMENT`) by how they were matched: `auto_applied`,
 `confirmed_by_person` and `pending`, each `{count, amount}`, and `customer_payments`, their total and the denominator
-of an auto-match rate; raw numbers, no percentages. Full fields and errors are in the Transactions API contract.
+of an auto-match rate; raw numbers, no percentages. The page and the summary are two reads, not one snapshot: a write between them can make
+the counts differ from the page by that write. An amount search keeps only digits and one dot after dropping
+grouping, symbols and a known currency code ("INV001" and "1e-2" are not amounts). Full fields and errors are in the
+Transactions API contract.
 
 Code: `internal/ee/service/banktransaction` holds the services (confirm and undo, list, batch, candidates, classify,
 classifier, payer AI, import and progress, the statement readers); the workflows and their activities are in
@@ -445,8 +504,14 @@ cache and per-environment budget) inside the one matching service per process, a
 matching)` and the Temporal activities use that same instance. The services embed the params, read repositories from them, and build the invoice, wallet and customer services
 from them where they are used, as the rest of `ee/service` does. The service layer never imports the package: invoice
 finalize and void signal the rematch workflow by its ID from `revenue_hooks.go`; the package calls the service layer's exported `CheckInvoiceCheckoutGate`, `PostPaymentJournal`,
-`BankTransactionAutoApply`, `BankStatementAccounts` and `MergeBankStatementAccounts` with its params. Payments mark an undone confirmation with
-`types.PaymentMetadataBankTransactionUndone`.
+`BankTransactionAutoApply`, `BankStatementAccounts` and `MergeBankStatementAccounts` with its params. Confirm and undo
+write payments only through the payment service: `CreatePayment` with the internal `BankTransactionID` (the only way to
+pay into a `WALLET`; a key conflict is an error, never another payment to apply) and `UpdatePayment` with the internal
+`BankLineUndoFrom` (undo voids only from the status it read, and marks the payment with
+`types.PaymentMetadataBankTransactionUndone`); the payment service queues their webhooks and undo's journal to the
+commit. `EnsurePrepaidWallet` takes its own per-customer, per-currency lock. Handlers: `internal/api/v1/bank_transaction.go`
+(transactions, lines, imports, candidates) and `internal/api/v1/customer_alias.go`. Domain: `internal/domain/banktransaction`
+(the line, its builder, imports) and `internal/domain/customer` (`Alias`, `AliasRepository`).
 
 One repository, `banktransaction.Repository` (`internal/repository/ent/bank_transaction.go`), runs every query on
 `bank_transactions`: the writes, the reads by id and filter, and the grid's page, summary, import progress and
@@ -466,13 +531,11 @@ each scoped by tenant and environment.
 
 ## 12. Migrations
 
-- `20261210100000_customer_aliases.sql`: creates `customer_aliases` and its unique index.
-- `20261210100010_bank_transactions.sql`: creates `bank_transactions` and its indexes (fingerprint and transaction-key
-  unique, file, status and date); adds `payments.bank_transaction_id`.
+- `20261210100000_bank_transactions.sql`: creates `customer_aliases` and its unique index, and `bank_transactions`
+  (with `source varchar(30) NOT NULL DEFAULT 'statement_upload'`) and its indexes (fingerprint and transaction-key
+  unique, file, status and date); adds `payments.bank_transaction_id`. Its down drops the column, then both tables.
 - `20261210100100_bank_transactions_indexes.sql`: `CREATE INDEX CONCURRENTLY idx_payment_tenant_env_bank_transaction`
   (`transaction:false`, statement_timeout 0).
-- `20261210100200_bank_transactions_source.sql`: adds `source varchar(30) NOT NULL DEFAULT 'statement_upload'`, so
-  existing lines need no backfill.
 
 ## 13. Testing and rollout
 
