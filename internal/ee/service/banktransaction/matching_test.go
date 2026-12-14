@@ -596,6 +596,14 @@ func (s *PaymentMatchingSuite) TestConfirmValidatesTheSplit() {
 		line := s.line(ctx, ember.ID)
 		s.Equal("cust_willow", lo.FromPtr(line.CustomerID))
 		s.Nil(line.Split, "Ember's invoice cannot be paid for Willow")
+		s.Equal("cust_willow", lo.FromPtr(line.SuggestedCustomerID), "the suggestion follows the person's customer")
+		s.True(line.Evidence().SplitLeftToPerson)
+		s.Nil(line.ChosenSplit(), "no invoice of the matcher's customer is left to confirm")
+		for _, candidate := range line.Evidence().Candidates {
+			s.Equal("cust_willow", candidate.CustomerID)
+		}
+		_, err = s.matching.Confirm(ctx, ember.ID, dto.ConfirmBankTransactionRequest{})
+		s.True(ierr.IsValidation(err), "nothing is confirmed for Willow until the person places the money: %v", err)
 	})
 
 	s.Run("only a pending line can be edited, ignored or marked duplicate", func() {

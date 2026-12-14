@@ -138,6 +138,12 @@ func (s *paymentMatchingService) UpdateBankTransaction(ctx context.Context, id s
 	if err != nil {
 		return nil, err
 	}
+	if req.CustomerID != nil {
+		// The suggestion was made for the matcher's customer: suggest again for the person's, after the commit.
+		if err := s.classify(ctx, classifyScope{lineIDs: []string{id}}); err != nil {
+			s.Logger.Error(ctx, "failed to suggest again after a person chose the customer", "error", err, "bank_transaction_id", id)
+		}
+	}
 	return s.GetBankTransaction(ctx, id)
 }
 
