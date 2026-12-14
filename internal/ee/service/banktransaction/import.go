@@ -198,7 +198,13 @@ func (s *paymentImportService) load(ctx context.Context, upload PaymentImportUpl
 		return nil, nil, err
 	}
 	detectMapping := s.parser.detectColumns(table)
-	account := s.parser.detectBankAccount(table, detectMapping, imp.FileName)
+	if len(req.Mapping) > 0 {
+		if err := s.parser.checkHeaders(table.headers, req.Mapping); err != nil {
+			return nil, nil, err
+		}
+	}
+	// The person's mapping names the account column too.
+	account := s.parser.detectBankAccount(table, lo.CoalesceMapOrEmpty(req.Mapping, detectMapping), imp.FileName)
 	saved, err := s.chooseAccount(ctx, imp, account, req.BankAccountLabel)
 	if err != nil {
 		return nil, nil, err
@@ -206,9 +212,6 @@ func (s *paymentImportService) load(ctx context.Context, upload PaymentImportUpl
 
 	switch {
 	case len(req.Mapping) > 0:
-		if err := s.parser.checkHeaders(table.headers, req.Mapping); err != nil {
-			return nil, nil, err
-		}
 		imp.Mapping = req.Mapping
 	case saved != nil && len(saved.Mapping) > 0 && saved.HeaderSignature == s.parser.headerSignature(table.headers):
 		imp.Mapping = lo.CoalesceMapOrEmpty(s.parser.bindMapping(saved.Mapping, table.headers), detectMapping)
@@ -385,8 +388,9 @@ func (s *paymentImportService) rememberAccount(ctx context.Context, imp *payment
 		next.DateOrder = ""
 	}
 	if saved != nil {
-		next.BankName = lo.CoalesceOrEmpty(next.BankName, saved.BankName)
-		next.AccountNumberMasked = lo.CoalesceOrEmpty(next.AccountNumberMasked, saved.AccountNumberMasked)
+		// The chosen account keeps its bank and number; a statement only fills what it lacks.
+		next.BankName = lo.CoalesceOrEmpty(saved.BankName, next.BankName)
+		next.AccountNumberMasked = lo.CoalesceOrEmpty(saved.AccountNumberMasked, next.AccountNumberMasked)
 		next.UpdatedAt = saved.UpdatedAt
 		if sameAccountSettings(*saved, next) {
 			return nil
@@ -549,6 +553,16 @@ func (s *paymentImportService) enterLines(rows []types.StatementRow, entered []d
 		if err != nil {
 			return nil, err
 		}
+		if line.SourceRowIndex != nil {
+			index := *line.SourceRowIndex
+			if index > len(rows) || rows[index-1].Entered || rows[index-1].Status != types.StatementRowStatusUnparseable || replaced[index] {
+				return nil, ierr.NewErrorf("row %d is not an unreadable row of the statement", index).
+					WithHintf("Entered line %d can only replace an unreadable row, once", i+1).
+					Mark(ierr.ErrValidation)
+			}
+			// The bank's own id and balance for the row still identify it.
+			row.TransactionID, row.Balance = rows[index-1].TransactionID, rows[index-1].Balance
+		}
 		base := s.parser.fingerprintBase(account, row)
 		occurrences[base]++
 		row.ExternalID = s.parser.fingerprint(base, occurrences[base])
@@ -559,11 +573,6 @@ func (s *paymentImportService) enterLines(rows []types.StatementRow, entered []d
 			continue
 		}
 		index := *line.SourceRowIndex
-		if index > len(rows) || rows[index-1].Entered || rows[index-1].Status != types.StatementRowStatusUnparseable || replaced[index] {
-			return nil, ierr.NewErrorf("row %d is not an unreadable row of the statement", index).
-				WithHintf("Entered line %d can only replace an unreadable row, once", i+1).
-				Mark(ierr.ErrValidation)
-		}
 		replaced[index] = true
 		row.Index = index
 		rows[index-1] = row
@@ -581,7 +590,9 @@ func (s *paymentImportService) enteredRow(number int, line dto.EnteredStatementL
 	if !s.parser.knownCurrency(currency) {
 		return types.StatementRow{}, ierr.NewErrorf("unknown currency %q", currency).WithHintf("Entered line %d: enter its currency", number).Mark(ierr.ErrValidation)
 	}
-	if !line.Amount.IsPositive() {
+	// Rounded to the currency first: 0.001 USD is no credit.
+	amount := types.RoundToCurrencyPrecision(line.Amount, currency)
+	if !amount.IsPositive() {
 		return types.StatementRow{}, ierr.NewError("amount is not a credit").WithHintf("Entered line %d: enter an amount greater than zero", number).Mark(ierr.ErrValidation)
 	}
 
@@ -597,7 +608,7 @@ func (s *paymentImportService) enteredRow(number int, line dto.EnteredStatementL
 	return types.StatementRow{
 		Status:       types.StatementRowStatusNew,
 		ValueDate:    &date,
-		Amount:       types.RoundToCurrencyPrecision(line.Amount, currency).String(),
+		Amount:       amount.String(),
 		Currency:     currency,
 		Narration:    strings.TrimSpace(line.Narration),
 		Reference:    strings.TrimSpace(line.Reference),

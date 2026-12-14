@@ -1282,6 +1282,29 @@ func (s *PaymentMatchingSuite) TestImportUnderTheChosenAccount() {
 		s.Equal("HDFC Bank XXXX6789", lo.FromPtr(detected.BankAccountLabel))
 		s.Equal(map[string]int{"NEW": 2}, detected.Summary, "without a choice, the account number is another account")
 	})
+
+	s.Run("the chosen account keeps its bank and number when a statement names another", func() {
+		hdfc := "HDFC BANK Ltd.\nAccount No :50100123456789,,IFSC : HDFC0001234\n\n" + strings.ReplaceAll(csv, "CH-", "HD-")
+		_, err := s.imports.Commit(ctx, upload("hdfc-ops.csv", []byte(hdfc), dto.PaymentImportRequest{BankAccountLabel: "Ops current"}))
+		s.Require().NoError(err)
+		icici := "ICICI BANK\nAccount Number: 001234567890\n\n" + strings.ReplaceAll(csv, "CH-", "IC-")
+		committed, err := s.imports.Commit(ctx, upload("icici-ops.csv", []byte(icici), dto.PaymentImportRequest{BankAccountLabel: "Ops current"}))
+		s.Require().NoError(err)
+		s.Equal("XXXX7890", committed.DetectedBankAccount.AccountNumberMasked, "the statement names another account")
+		after, err := s.imports.Preview(ctx, upload("icici-ops.csv", []byte(icici), dto.PaymentImportRequest{BankAccountLabel: "Ops current"}))
+		s.Require().NoError(err)
+		ops, _ := lo.Find(after.KnownAccounts, func(a types.KnownBankAccount) bool { return a.Label == "Ops current" })
+		s.Equal("XXXX6789", ops.AccountNumberMasked)
+	})
+
+	s.Run("an account column the person mapped names the account", func() {
+		ledger := "Date,Narration,Settlement Ledger,Credit,Currency\n2026-11-20,NEFT CR EMBER FOODS MOCK-ND-45,50100999988887777,9065.00,USD\n"
+		mapping := types.StatementMapping{types.StatementColumnDate: "Date", types.StatementColumnNarration: "Narration",
+			types.StatementColumnCredit: "Credit", types.StatementColumnCurrency: "Currency", types.StatementColumnAccount: "Settlement Ledger"}
+		preview, err := s.imports.Preview(ctx, upload("ledger.csv", []byte(ledger), dto.PaymentImportRequest{Mapping: mapping}))
+		s.Require().NoError(err)
+		s.Equal("XXXX7777", preview.DetectedBankAccount.AccountNumberMasked)
+	})
 }
 
 // A legacy binary .xls is refused with a hint to save it as .xlsx or CSV; the console converts it before upload.
@@ -1772,6 +1795,7 @@ func (s *PaymentMatchingSuite) TestImportOfEnteredLines() {
 
 		replaced := preview.Rows[1]
 		s.Equal(2, replaced.Index, "keeps the unreadable row's index")
+		s.Equal("EN-2", replaced.TransactionID, "and the bank's id for it")
 		s.True(replaced.Entered)
 		s.Equal("usd", replaced.Currency, "defaults to the statement's currency")
 		s.Equal("COBALT ANALYTICS", replaced.Payer)
@@ -1823,6 +1847,7 @@ func (s *PaymentMatchingSuite) TestImportOfEnteredLines() {
 		}{
 			{"zero amount", dto.EnteredStatementLine{Date: "2026-11-22", Amount: decimal.Zero}},
 			{"negative amount", dto.EnteredStatementLine{Date: "2026-11-22", Amount: decimal.RequireFromString("-5")}},
+			{"an amount that rounds to zero in its currency", dto.EnteredStatementLine{Date: "2026-11-22", Amount: decimal.RequireFromString("0.001")}},
 			{"bad date", dto.EnteredStatementLine{Date: "22/11/2026", Amount: decimal.RequireFromString("5")}},
 			{"unknown currency", dto.EnteredStatementLine{Date: "2026-11-22", Amount: decimal.RequireFromString("5"), Currency: "ZZZ"}},
 			{"replaces a readable row", dto.EnteredStatementLine{SourceRowIndex: lo.ToPtr(1), Date: "2026-11-22", Amount: decimal.RequireFromString("5")}},
