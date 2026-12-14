@@ -24736,7 +24736,7 @@
           },
           "by_name": {
             "type": "string",
-            "description": "ByName names who ignored the line: the user's name, else email."
+            "description": "ByName names who set the line aside: the user's name, else email."
           },
           "reason": {
             "type": "string"
@@ -33533,7 +33533,7 @@
           },
           "ai_retried": {
             "type": "integer",
-            "description": "AIRetried, on a Resume response only, counts the lines Resume asked the AI about again."
+            "description": "AIRetried, on a Resume response only, counts the lines whose failed AI answer Resume cleared and queued for a\nfresh AI call. It is accepted work, not calls made: the ai block counts the calls as the run makes them."
           },
           "content_sha256": {
             "type": "string"

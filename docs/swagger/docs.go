@@ -22637,7 +22637,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "by_name": {
-                    "description": "ByName names who ignored the line: the user's name, else email.",
+                    "description": "ByName names who set the line aside: the user's name, else email.",
                     "type": "string"
                 },
                 "reason": {
@@ -31913,7 +31913,7 @@ const docTemplate = `{
                     "$ref": "#/definitions/PaymentImportAIProgress"
                 },
                 "ai_retried": {
-                    "description": "AIRetried, on a Resume response only, counts the lines Resume asked the AI about again.",
+                    "description": "AIRetried, on a Resume response only, counts the lines whose failed AI answer Resume cleared and queued for a\nfresh AI call. It is accepted work, not calls made: the ai block counts the calls as the run makes them.",
                     "type": "integer"
                 },
                 "content_sha256": {
