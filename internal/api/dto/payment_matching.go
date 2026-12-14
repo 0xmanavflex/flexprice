@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/flexprice/flexprice/internal/domain/banktransaction"
 	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
@@ -258,6 +259,12 @@ type BankTransactionReasonRequest struct {
 
 func (r *BankTransactionReasonRequest) Validate() error {
 	r.Reason = strings.TrimSpace(r.Reason)
+	switch {
+	case r.Reason == "":
+		return ierr.NewError("reason is required").WithHint("Give a reason").Mark(ierr.ErrValidation)
+	case utf8.RuneCountInString(r.Reason) > 500:
+		return ierr.NewError("reason is too long").WithHint("Keep the reason to 500 characters").Mark(ierr.ErrValidation)
+	}
 	return validator.ValidateRequest(r)
 }
 
@@ -325,6 +332,9 @@ type EnteredStatementLine struct {
 
 func (r *PaymentImportRequest) Validate() error {
 	r.BankAccountLabel = strings.Join(strings.Fields(r.BankAccountLabel), " ")
+	if err := r.DateOrder.Validate(); err != nil {
+		return err
+	}
 	return validator.ValidateRequest(r)
 }
 

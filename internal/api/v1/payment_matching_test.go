@@ -1,12 +1,17 @@
 package v1
 
 import (
+	"bytes"
+	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	cerrors "github.com/cockroachdb/errors"
 	"github.com/flexprice/flexprice/internal/api/dto"
 	ierr "github.com/flexprice/flexprice/internal/errors"
+	"github.com/flexprice/flexprice/internal/rest/middleware"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
@@ -42,6 +47,42 @@ func TestBindOptionalJSON(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tt.wantCustomer, lo.FromPtr(req.CustomerID))
+		})
+	}
+}
+
+// A statement over the upload cap is refused for its size, not as if no file were attached.
+func TestPaymentImportUploadNamesTheSize(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tests := []struct {
+		name     string
+		size     int
+		wantHint string
+	}{
+		{name: "over the cap", size: int(middleware.MaxPaymentImportBodyBytes) + 1, wantHint: "The file is over 10 MB; split the statement or export a shorter period"},
+		{name: "no file field", size: -1, wantHint: "Attach the statement as the file field, up to 10 MB"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			if tt.size >= 0 {
+				part, err := form.CreateFormFile("file", "big.csv")
+				require.NoError(t, err)
+				_, err = part.Write(bytes.Repeat([]byte("x"), tt.size))
+				require.NoError(t, err)
+			}
+			require.NoError(t, form.Close())
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest("POST", "/bank-transactions/imports/preview", &body)
+			c.Request.Header.Set("Content-Type", form.FormDataContentType())
+			c.Request.Body = http.MaxBytesReader(recorder, c.Request.Body, middleware.MaxPaymentImportBodyBytes)
+
+			_, err := paymentImportUpload(c)
+			require.True(t, ierr.IsValidation(err), "%v", err)
+			require.Equal(t, tt.wantHint, cerrors.GetAllHints(err)[0])
 		})
 	}
 }

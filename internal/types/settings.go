@@ -1260,7 +1260,10 @@ func ValidateSettingValue(key SettingKey, value map[string]interface{}) error {
 	case SettingKeyBankTransactionAutoApply:
 		cfg, err := utils.ToStruct[BankTransactionAutoApplyConfig](value)
 		if err != nil {
-			return err
+			// ToStruct's hint names JSON internals; this one says what the setting takes.
+			return ierr.NewError("bank_transaction_auto_apply is malformed").
+				WithHint("Set enabled to true or false and min_confidence to a number between 0.90 and 1").
+				Mark(ierr.ErrValidation)
 		}
 		return cfg.Validate()
 

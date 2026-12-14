@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	cerrors "github.com/cockroachdb/errors"
 	"github.com/flexprice/flexprice/internal/api/dto"
 	ierr "github.com/flexprice/flexprice/internal/errors"
 	"github.com/flexprice/flexprice/internal/testutil"
@@ -293,6 +294,12 @@ func (s *SettingsServiceSuite) TestUpdateSettingByKey_AutoApplyThreshold() {
 	s.Require().NoError(err)
 	s.True(cfg.Enabled)
 	s.Equal("1", cfg.MinConfidence.String())
+
+	for _, refused := range []interface{}{"0.89", "1.01", "abc"} {
+		_, err = s.update(s.service, ctx, key, map[string]interface{}{"min_confidence": refused})
+		s.True(ierr.IsValidation(err), "%v: %v", refused, err)
+		s.Contains(cerrors.GetAllHints(err)[0], "min_confidence", "%v: the hint says what the setting takes, not how JSON failed", refused)
+	}
 }
 
 // A bank_statement_accounts update changes only the accounts it names; null forgets one.

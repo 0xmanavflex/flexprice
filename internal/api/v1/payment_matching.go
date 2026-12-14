@@ -390,7 +390,13 @@ func (h *PaymentMatchingHandler) ResumeImportClassification(c *gin.Context) {
 // paymentImportUpload reads the statement file and the choices sent beside it as form fields; mapping is JSON.
 func paymentImportUpload(c *gin.Context) (banktransaction.PaymentImportUpload, error) {
 	file, header, err := c.Request.FormFile("file")
-	if err != nil {
+	var tooLarge *http.MaxBytesError
+	switch {
+	case ierr.As(err, &tooLarge):
+		return banktransaction.PaymentImportUpload{}, ierr.NewError("statement file is over 10 MB").
+			WithHint("The file is over 10 MB; split the statement or export a shorter period").
+			Mark(ierr.ErrValidation)
+	case err != nil:
 		return banktransaction.PaymentImportUpload{}, ierr.WithError(err).WithHint("Attach the statement as the file field, up to 10 MB").Mark(ierr.ErrValidation)
 	}
 	defer file.Close() // #nosec G104 -- multipart file, read-only
