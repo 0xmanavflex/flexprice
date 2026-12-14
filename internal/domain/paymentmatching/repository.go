@@ -9,7 +9,7 @@ import (
 // CustomerAliasRepository persists customer aliases.
 type CustomerAliasRepository interface {
 	// Create saves the alias; the latest wins: one for the same kind and value and another customer is turned off,
-	// one for the same customer is kept as it is.
+	// one for the same customer is kept and takes this alias's source, so undoing the older confirmation keeps it.
 	Create(ctx context.Context, a *CustomerAlias) error
 	// Find returns the customer each (kind, value) maps to; missing pairs are absent.
 	Find(ctx context.Context, kind types.CustomerAliasKind, values []string) (map[string]string, error)

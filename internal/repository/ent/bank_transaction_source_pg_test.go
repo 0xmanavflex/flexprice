@@ -30,7 +30,8 @@ func TestBankTransactionSourceDefault(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	run := strings.ReplaceAll(types.GenerateUUID(), "-", "")[:12]
-	ctx := types.SetEnvironmentID(types.SetTenantID(context.Background(), "tenant_pg_"+run), "env_pg_"+run)
+	// Pinned to the writer: the Get right after the insert must not read a replica that has not caught up.
+	ctx := types.WithWriterPinning(types.SetEnvironmentID(types.SetTenantID(context.Background(), "tenant_pg_"+run), "env_pg_"+run))
 	writer := client.Writer(ctx)
 	t.Cleanup(func() {
 		_, err := writer.ExecContext(context.Background(), "DELETE FROM bank_transactions WHERE tenant_id = $1", types.GetTenantID(ctx))
