@@ -154,7 +154,7 @@ func (s *InMemoryBankTransactionStore) SaveSuggestion(ctx context.Context, line 
 	b.Classification, b.ClassificationVersion, b.ClassifiedAt = line.Classification, line.ClassificationVersion, line.ClassifiedAt
 	b.SuggestedCustomerID, b.SuggestedSplit = line.SuggestedCustomerID, line.SuggestedSplit
 	b.MatchEvidence = line.MatchEvidence
-	b.UpdatedAt = line.UpdatedAt
+	b.UpdatedAt, b.UpdatedBy = line.UpdatedAt, types.GetUserID(ctx)
 	s.rows[b.ID] = copyOf(b)
 	return nil
 }
@@ -169,7 +169,7 @@ func (s *InMemoryBankTransactionStore) ResetSuggestion(ctx context.Context, line
 	b.Classification, b.ClassificationVersion, b.ClassifiedAt = nil, nil, nil
 	b.SuggestedCustomerID, b.SuggestedSplit = nil, nil
 	b.MatchEvidence = line.MatchEvidence
-	b.UpdatedAt = line.UpdatedAt
+	b.UpdatedAt, b.UpdatedBy = line.UpdatedAt, types.GetUserID(ctx)
 	s.rows[b.ID] = copyOf(b)
 	return true, nil
 }
@@ -199,7 +199,9 @@ func (s *InMemoryBankTransactionStore) ListPage(ctx context.Context, filter *typ
 	matching := lo.Filter(rows, func(r gridRow, _ int) bool {
 		return filter.View == "" || filter.View == types.PaymentViewAll || r.views[filter.View]
 	})
-	asc := filter.QueryFilter != nil && strings.EqualFold(lo.FromPtr(filter.Order), "asc") && filter.Sort != nil
+	// Like the SQL: only received_at and amount take the requested order; any other sort is newest first.
+	sortable := filter.QueryFilter != nil && (lo.FromPtr(filter.Sort) == "received_at" || lo.FromPtr(filter.Sort) == "amount")
+	asc := sortable && strings.EqualFold(lo.FromPtr(filter.Order), "asc")
 	sort.SliceStable(matching, func(i, j int) bool {
 		a, b := matching[i], matching[j]
 		if filter.QueryFilter != nil && lo.FromPtr(filter.Sort) == "amount" && !a.amount.Equal(b.amount) {
