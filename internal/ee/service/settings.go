@@ -238,9 +238,13 @@ func resolvedValueMap[T any](key types.SettingKey, fetched map[string]interface{
 //	}
 //	prefix := config.InvoiceNumberPrefix  // Type-safe access
 func GetSetting[T any](s *settingsService, ctx context.Context, key types.SettingKey) (T, error) {
-	var zero T
-
 	setting, err := s.fetchSetting(ctx, key)
+	return settingValue[T](key, setting, err)
+}
+
+// settingValue decodes a stored setting read with err; a setting not stored is its default.
+func settingValue[T any](key types.SettingKey, setting *settings.Setting, err error) (T, error) {
+	var zero T
 	if ierr.IsNotFound(err) {
 		// Return default value if setting doesn't exist
 		return getDefaultValue[T](key)
@@ -661,7 +665,9 @@ func MergeBankStatementAccounts(ctx context.Context, params ServiceParams, chang
 		if err := s.DB.LockWithWait(txCtx, lock); err != nil {
 			return ierr.WithError(err).WithHint("Failed to lock the remembered bank accounts").Mark(ierr.ErrInternal)
 		}
-		cfg, err := GetSetting[types.BankStatementAccountsConfig](s, txCtx, key)
+		// Read past the cache: another pod may have merged since this one cached the accounts.
+		stored, err := s.SettingsRepo.GetByKeyUncached(txCtx, types.GetEnvironmentID(ctx), key)
+		cfg, err := settingValue[types.BankStatementAccountsConfig](key, stored, err)
 		if err != nil {
 			return err
 		}
