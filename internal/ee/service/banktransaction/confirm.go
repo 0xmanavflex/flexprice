@@ -600,14 +600,15 @@ func (s *paymentMatchingService) undoBlockedBy(ctx context.Context, p *payment.P
 	case p.PaymentStatus != types.PaymentStatusSucceeded && p.PaymentStatus != types.PaymentStatusOverpaid:
 		// The money moved again; undoing would pay it twice.
 		return "a payment on this line is " + strings.ToLower(string(p.PaymentStatus)) + " since it was confirmed; undo is not possible", nil
+	case isInvoice && inv != nil && inv.InvoiceStatus == types.InvoiceStatusVoided:
+		// A void refunds the invoice's payments to the wallet, so it is named before the refund it caused.
+		return invoiceName + " was voided since it was paid, which moved its payments to the wallet; undo is not possible", nil
 	case st.refunded[p.ID]:
 		return "a payment on this line was refunded since it was confirmed; undo is not possible", nil
 	case st.syncedPayments[p.ID] != "":
 		return "a payment on this line is synced to " + st.syncedPayments[p.ID] + "; undo it there first", nil
 	case isInvoice && st.syncedInvoices[p.DestinationID] != "":
 		return invoiceName + " is synced to " + st.syncedInvoices[p.DestinationID] + "; undo it there first", nil
-	case isInvoice && inv != nil && inv.InvoiceStatus == types.InvoiceStatusVoided:
-		return invoiceName + " was voided since it was paid, which moved its payments to the wallet; undo is not possible", nil
 	case isInvoice && inv != nil && inv.RefundedAmount.IsPositive():
 		return invoiceName + " was refunded since it was paid; undo is not possible", nil
 	case p.DestinationType == types.PaymentDestinationTypeWallet:
@@ -652,7 +653,7 @@ func (s *paymentMatchingService) syncedEntities(ctx context.Context, entityType 
 		return nil, err
 	}
 	for _, m := range mappings {
-		synced[m.EntityID] = m.ProviderType
+		synced[m.EntityID] = types.SecretProvider(m.ProviderType).DisplayName()
 	}
 	return synced, nil
 }

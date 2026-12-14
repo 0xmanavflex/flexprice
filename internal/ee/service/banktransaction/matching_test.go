@@ -21,6 +21,7 @@ import (
 	"github.com/flexprice/flexprice/internal/domain/entityintegrationmapping"
 	"github.com/flexprice/flexprice/internal/domain/invoice"
 	"github.com/flexprice/flexprice/internal/domain/payment"
+	"github.com/flexprice/flexprice/internal/domain/refund"
 	"github.com/flexprice/flexprice/internal/domain/wallet"
 	"github.com/flexprice/flexprice/internal/ee/agents/services/customermatch"
 	"github.com/flexprice/flexprice/internal/ee/service"
@@ -703,12 +704,13 @@ func (s *PaymentMatchingSuite) TestUndoIsBlockedOnceSyncedExternally() {
 	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
 	got := s.classifications(ctx)
 
+	shown := map[string]string{"the payment was pushed to QuickBooks": "QuickBooks", "the invoice lives in Zoho Books": "Zoho Books"}
 	for name, mapping := range map[string]func(*dto.BankTransactionResponse) *entityintegrationmapping.EntityIntegrationMapping{
 		"the payment was pushed to QuickBooks": func(line *dto.BankTransactionResponse) *entityintegrationmapping.EntityIntegrationMapping {
-			return &entityintegrationmapping.EntityIntegrationMapping{EntityID: line.Payments[0].ID, EntityType: types.IntegrationEntityTypePayment, ProviderType: "quickbooks", ProviderEntityID: "qb_1"}
+			return &entityintegrationmapping.EntityIntegrationMapping{EntityID: line.Payments[0].ID, EntityType: types.IntegrationEntityTypePayment, ProviderType: string(types.SecretProviderQuickBooks), ProviderEntityID: "qb_1"}
 		},
-		"the invoice lives in Xero": func(line *dto.BankTransactionResponse) *entityintegrationmapping.EntityIntegrationMapping {
-			return &entityintegrationmapping.EntityIntegrationMapping{EntityID: line.Payments[0].DestinationID, EntityType: types.IntegrationEntityTypeInvoice, ProviderType: "xero", ProviderEntityID: "xero_1"}
+		"the invoice lives in Zoho Books": func(line *dto.BankTransactionResponse) *entityintegrationmapping.EntityIntegrationMapping {
+			return &entityintegrationmapping.EntityIntegrationMapping{EntityID: line.Payments[0].DestinationID, EntityType: types.IntegrationEntityTypeInvoice, ProviderType: string(types.SecretProviderZohoBooks), ProviderEntityID: "zoho_1"}
 		},
 	} {
 		payer := lo.Ternary(strings.Contains(name, "QuickBooks"), "EMBER FOODS", "DELTA FREIGHT")
@@ -724,12 +726,38 @@ func (s *PaymentMatchingSuite) TestUndoIsBlockedOnceSyncedExternally() {
 		s.Require().NoError(err, name)
 		s.False(line.CanUndo, name)
 		s.Require().NotNil(line.UndoBlockedReason, name)
-		s.Contains(*line.UndoBlockedReason, m.ProviderType, name)
+		s.Contains(*line.UndoBlockedReason, "synced to "+shown[name], "the provider's name as people write it: %s", name)
 
 		_, err = s.matching.Reopen(ctx, confirmed.ID, dto.BankTransactionReasonRequest{Reason: "undo"})
 		s.True(ierr.IsVersionConflict(err), "%s: %v", name, err)
 		s.Equal(types.BankTransactionStatusConfirmed, s.line(ctx, confirmed.ID).ReconciliationStatus, name)
 	}
+}
+
+// A void refunds the invoice's payments to the wallet; the undo is refused for the void, not for the refund it caused.
+func (s *PaymentMatchingSuite) TestUndoAfterAVoidNamesTheVoid() {
+	ctx := s.GetContext()
+	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
+	ember := s.classifications(ctx)["EMBER FOODS"]
+	confirmed, err := s.matching.Confirm(ctx, ember.ID, dto.ConfirmBankTransactionRequest{})
+	s.Require().NoError(err)
+
+	// What a void leaves: the invoice voided and its payment refunded to the wallet.
+	paid := confirmed.Payments[0]
+	inv := s.invoice(ctx, paid.DestinationID)
+	inv.InvoiceStatus = types.InvoiceStatusVoided
+	s.Require().NoError(s.GetStores().InvoiceRepo.Update(ctx, inv))
+	s.Require().NoError(s.GetStores().RefundRepo.Create(ctx, &refund.Refund{
+		ID: types.GenerateUUIDWithPrefix(types.UUID_PREFIX_REFUND), PaymentID: lo.ToPtr(paid.ID), InvoiceID: inv.ID,
+		Amount: paid.Amount, Currency: paid.Currency, RefundStatus: types.RefundStatusSucceeded, RefundReason: types.RefundReasonOther,
+		RefundDestination: types.RefundDestinationWallet, IdempotencyKey: "void-" + inv.ID,
+		EnvironmentID: types.GetEnvironmentID(ctx), BaseModel: types.GetDefaultBaseModel(ctx),
+	}))
+
+	line, err := s.matching.GetBankTransaction(ctx, ember.ID)
+	s.Require().NoError(err)
+	s.False(line.CanUndo)
+	s.Contains(lo.FromPtr(line.UndoBlockedReason), "was voided since it was paid")
 }
 
 func (s *PaymentMatchingSuite) TestAliasesAreLearnedOnConfirmAndForgottenOnUndo() {
