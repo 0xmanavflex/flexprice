@@ -31,6 +31,12 @@ type loggingTransport struct {
 // ProviderTransport adds an OTel span and, unless logging.provider_calls_enabled is off,
 // one redacted log line per provider call.
 func ProviderTransport(base http.RoundTripper, log *logger.Logger, provider string) http.RoundTripper {
+	return providerTransport(base, log, provider, false)
+}
+
+// providerTransport is the one construction path for provider transports; omitBodies keeps request and response
+// bodies out of the log.
+func providerTransport(base http.RoundTripper, log *logger.Logger, provider string, omitBodies bool) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
 	}
@@ -39,14 +45,18 @@ func ProviderTransport(base http.RoundTripper, log *logger.Logger, provider stri
 		return OtelTransport(base)
 	}
 
-	return OtelTransport(&loggingTransport{base: base, logger: log, provider: provider})
+	return OtelTransport(&loggingTransport{base: base, logger: log, provider: provider, omitBodies: omitBodies})
 }
 
 // NewProviderHTTPClient is NewOtelHTTPClient with provider call logging.
 func NewProviderHTTPClient(timeout time.Duration, log *logger.Logger, provider string) *http.Client {
+	return providerHTTPClient(timeout, providerTransport(nil, log, provider, false))
+}
+
+func providerHTTPClient(timeout time.Duration, transport http.RoundTripper) *http.Client {
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     ProviderTransport(nil, log, provider),
+		Transport:     transport,
 		CheckRedirect: RejectRedirects,
 	}
 }
@@ -63,11 +73,7 @@ func NewProviderClientWithTimeout(timeout time.Duration, log *logger.Logger, pro
 // NewProviderClientWithoutBodies logs provider calls (status, latency, request id) but never their bodies, for
 // providers whose requests carry personal data.
 func NewProviderClientWithoutBodies(timeout time.Duration, log *logger.Logger, provider string) Client {
-	transport := OtelTransport(http.DefaultTransport)
-	if log.ProviderCallsEnabled() {
-		transport = OtelTransport(&loggingTransport{base: http.DefaultTransport, logger: log, provider: provider, omitBodies: true})
-	}
-	return &DefaultClient{client: &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: RejectRedirects}}
+	return &DefaultClient{client: providerHTTPClient(timeout, providerTransport(nil, log, provider, true))}
 }
 
 func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
