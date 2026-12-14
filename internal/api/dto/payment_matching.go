@@ -471,7 +471,8 @@ type PaymentImportProgressResponse struct {
 	Steps      []PaymentImportProgressStep       `json:"steps"`
 	AI         PaymentImportAIProgress           `json:"ai"`
 	Counts     map[types.MatchClassification]int `json:"counts"`
-	// AIRetried, on a Resume response only, counts the lines Resume asked the AI about again.
+	// AIRetried, on a Resume response only, counts the lines whose failed AI answer Resume cleared and queued for a
+	// fresh AI call. It is accepted work, not calls made: the ai block counts the calls as the run makes them.
 	AIRetried int `json:"ai_retried,omitempty"`
 }
 
