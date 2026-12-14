@@ -202,7 +202,7 @@ func (s *CustomerMatchService) cleanExtraction(e *PaymentExtraction) *PaymentExt
 		clean.PayerName = lo.ToPtr(strings.TrimSpace(*e.PayerName))
 	}
 	for _, ref := range e.InvoiceReferences {
-		if ref = strings.TrimSpace(ref); ref != "" && len(clean.InvoiceReferences) < maxExtracted {
+		if ref = strings.TrimSpace(ref); ref != "" && len(clean.InvoiceReferences) < maxExtracted && !lo.Contains(clean.InvoiceReferences, ref) {
 			clean.InvoiceReferences = append(clean.InvoiceReferences, ref)
 		}
 	}
@@ -212,7 +212,6 @@ func (s *CustomerMatchService) cleanExtraction(e *PaymentExtraction) *PaymentExt
 			clean.RemittanceLines = append(clean.RemittanceLines, line)
 		}
 	}
-	clean.InvoiceReferences = lo.Uniq(clean.InvoiceReferences)
 	return clean
 }
 

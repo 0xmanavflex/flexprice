@@ -115,8 +115,8 @@ func TestEval(t *testing.T) {
 		if len(res.Candidates) > 0 {
 			top = fmt.Sprintf("%s(%d)", res.Candidates[0].CustomerID, res.Candidates[0].Confidence)
 		}
-		// A listed alternative is as good as the best answer.
-		ok := res.BestCustomerID == want || res.BestCustomerID != "" && lo.Contains(tc.Acceptable, res.BestCustomerID)
+		// A listed alternative is as good as the best answer; a case with no best answer must stay unanswered.
+		ok := res.BestCustomerID == want || want != "" && res.BestCustomerID != "" && lo.Contains(tc.Acceptable, res.BestCustomerID)
 		if !ok && res.BestCustomerID != "" {
 			wrongPicks++
 		}

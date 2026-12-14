@@ -354,3 +354,14 @@ func TestMatch_PaymentAnswersTheExtractionAndNeverAnInvoicePick(t *testing.T) {
 	require.Equal(t, []RemittanceLine{{InvoiceNumber: "KR-002", Amount: "96280"}}, res.Extracted.RemittanceLines)
 	require.NotContains(t, string(llm.requests[0].Tools[len(llm.requests[0].Tools)-1].Function.Parameters), "invoice_choice", "the AI is never asked to pick an invoice")
 }
+
+// Repeated references count once against the cap, so a later distinct one is kept.
+func TestCleanExtraction_DedupesBeforeTheCap(t *testing.T) {
+	refs := make([]string, 0, maxExtracted+1)
+	for range maxExtracted {
+		refs = append(refs, "INV-001")
+	}
+	refs = append(refs, "INV-002")
+	got := (&CustomerMatchService{}).cleanExtraction(&PaymentExtraction{InvoiceReferences: refs})
+	require.Equal(t, []string{"INV-001", "INV-002"}, got.InvoiceReferences)
+}
