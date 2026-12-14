@@ -31,6 +31,10 @@ type CreatePaymentRequest struct {
 	GatewayOptions         *PaymentGatewayOptions `json:"gateway_options,omitempty"`
 	// PaymentTrigger marks a payment Flexprice created itself; only internal callers can set it.
 	PaymentTrigger string `json:"-"`
+	// BankTransactionID marks a payment a confirmed bank line writes: OFFLINE, recorded SUCCEEDED at SucceededAt (the
+	// line's value date), never processed, and the only kind that may pay into a WALLET. Only bank-line confirm sets it.
+	BankTransactionID *string    `json:"-"`
+	SucceededAt       *time.Time `json:"-"`
 }
 
 // PaymentGatewayOptions holds typed, per-gateway payment options. Adding
@@ -102,6 +106,9 @@ type UpdatePaymentRequest struct {
 	VoidedAt          *time.Time       `json:"voided_at,omitempty"`
 	RefundedAt        *time.Time       `json:"refunded_at,omitempty"`
 	ErrorMessage      *string          `json:"error_message,omitempty"`
+	// BankLineUndoFrom is set only by undoing a bank line's confirmation, with the status undo read the payment in: it
+	// lets a bank-line payment change status and marks it undone, and the update is a conflict if the payment moved since.
+	BankLineUndoFrom *types.PaymentStatus `json:"-"`
 }
 
 // RecordAttemptRequest captures the gateway's outcome for a single charge attempt.
@@ -425,7 +432,31 @@ func (r *CreatePaymentRequest) ToPayment(ctx context.Context) (*payment.Payment,
 		p.TrackAttempts = true
 	}
 
+	if r.BankTransactionID != nil {
+		if err := r.validateBankLinePayment(); err != nil {
+			return nil, err
+		}
+		// The money is already in the bank: the payment is recorded settled, on the day it arrived.
+		p.BankTransactionID = r.BankTransactionID
+		p.PaymentStatus = types.PaymentStatusSucceeded
+		p.SucceededAt = r.SucceededAt
+	}
+
 	return p, nil
+}
+
+// validateBankLinePayment checks a bank-line payment is a recorded offline payment with the day the money arrived.
+func (r *CreatePaymentRequest) validateBankLinePayment() error {
+	if r.PaymentMethodType == types.PaymentMethodTypeOffline && !r.ProcessPayment && r.SucceededAt != nil {
+		return nil
+	}
+	return ierr.NewError("a bank-line payment is a recorded offline payment with its value date").
+		WithHint("Record a bank-line payment as OFFLINE, unprocessed, with the date the money arrived").
+		WithReportableDetails(map[string]interface{}{
+			"payment_method_type": r.PaymentMethodType,
+			"process_payment":     r.ProcessPayment,
+		}).
+		Mark(ierr.ErrValidation)
 }
 
 // AllowedMethodsPerGateway lists the saved methods each gateway can charge; an empty gateway means Stripe.

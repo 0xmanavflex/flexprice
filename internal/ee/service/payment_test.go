@@ -585,6 +585,132 @@ func (s *PaymentServiceSuite) TestCreatePayment_CustomerDestination_ValidatesCus
 	})
 }
 
+// Only a bank line's payment may pay into a wallet, and it is recorded settled on the line's value date.
+func (s *PaymentServiceSuite) TestCreatePayment_BankLinePayment() {
+	ctx := types.SetEnvironmentID(s.GetContext(), "test-env-id")
+	w := &wallet.Wallet{ID: "wallet_bank_line", CustomerID: s.testData.customer.ID, Currency: "usd", WalletStatus: types.WalletStatusActive, BaseModel: types.GetDefaultBaseModel(ctx)}
+	s.Require().NoError(s.GetStores().WalletRepo.CreateWallet(ctx, w))
+	valueDate := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+
+	bankLine := func(destination types.PaymentDestinationType, destinationID, currency string) *dto.CreatePaymentRequest {
+		return &dto.CreatePaymentRequest{
+			IdempotencyKey:    types.GenerateUUID(),
+			DestinationType:   destination,
+			DestinationID:     destinationID,
+			PaymentMethodType: types.PaymentMethodTypeOffline,
+			Amount:            decimal.NewFromInt(40),
+			Currency:          currency,
+			BankTransactionID: lo.ToPtr("btxn_test"),
+			SucceededAt:       lo.ToPtr(valueDate),
+		}
+	}
+	tests := []struct {
+		name    string
+		req     *dto.CreatePaymentRequest
+		wantErr func(error) bool
+	}{
+		{"a public payment into a wallet is refused", &dto.CreatePaymentRequest{
+			DestinationType: types.PaymentDestinationTypeWallet, DestinationID: w.ID, PaymentMethodType: types.PaymentMethodTypeOffline,
+			Amount: decimal.NewFromInt(40), Currency: "usd",
+		}, ierr.IsValidation},
+		{"a bank line pays into the customer's wallet", bankLine(types.PaymentDestinationTypeWallet, w.ID, "usd"), nil},
+		{"a bank line pays an invoice", bankLine(types.PaymentDestinationTypeInvoice, s.testData.invoice.ID, "usd"), nil},
+		{"a wallet that does not exist is refused", bankLine(types.PaymentDestinationTypeWallet, "wallet_missing", "usd"), ierr.IsValidation},
+		{"a wallet in another currency is refused", bankLine(types.PaymentDestinationTypeWallet, w.ID, "eur"), ierr.IsValidation},
+		{"a processed bank-line payment is refused", func() *dto.CreatePaymentRequest {
+			req := bankLine(types.PaymentDestinationTypeWallet, w.ID, "usd")
+			req.ProcessPayment = true
+			return req
+		}(), ierr.IsValidation},
+		{"a bank-line payment without its value date is refused", func() *dto.CreatePaymentRequest {
+			req := bankLine(types.PaymentDestinationTypeWallet, w.ID, "usd")
+			req.SucceededAt = nil
+			return req
+		}(), ierr.IsValidation},
+	}
+	for _, tt := range tests {
+		s.Run(tt.name, func() {
+			resp, err := s.service.CreatePayment(ctx, tt.req)
+			if tt.wantErr != nil {
+				s.True(tt.wantErr(err), "%v", err)
+				return
+			}
+			s.Require().NoError(err)
+			s.Equal(types.PaymentStatusSucceeded, resp.PaymentStatus)
+			s.Equal(valueDate, lo.FromPtr(resp.SucceededAt))
+			s.Equal("btxn_test", lo.FromPtr(resp.BankTransactionID))
+		})
+	}
+}
+
+// A bank line's keys are fresh per confirmation, so a key conflict is an error, never another payment to apply.
+func (s *PaymentServiceSuite) TestCreatePayment_BankLineKeyConflictIsAnError() {
+	ctx := types.SetEnvironmentID(s.GetContext(), "test-env-id")
+	req := func() *dto.CreatePaymentRequest {
+		return &dto.CreatePaymentRequest{
+			IdempotencyKey:    "btxn:conflict",
+			DestinationType:   types.PaymentDestinationTypeInvoice,
+			DestinationID:     s.testData.invoice.ID,
+			PaymentMethodType: types.PaymentMethodTypeOffline,
+			Amount:            decimal.NewFromInt(40),
+			Currency:          "usd",
+			BankTransactionID: lo.ToPtr("btxn_test"),
+			SucceededAt:       lo.ToPtr(time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)),
+		}
+	}
+	_, err := s.service.CreatePayment(ctx, req())
+	s.Require().NoError(err)
+
+	_, err = s.service.CreatePayment(ctx, req())
+	s.True(payment.IsIdempotencyKeyConflict(err), "%v", err)
+}
+
+// A bank line's payment changes status only as its line's confirmation is undone, and only from the status undo read.
+func (s *PaymentServiceSuite) TestUpdatePayment_BankLinePaymentStatus() {
+	ctx := s.GetContext()
+	tests := []struct {
+		name       string
+		undoFrom   *types.PaymentStatus
+		wantStatus types.PaymentStatus
+		wantErr    func(error) bool
+	}{
+		{"the payments API cannot void it", nil, types.PaymentStatusSucceeded, ierr.IsVersionConflict},
+		{"undo voids it and marks it undone", lo.ToPtr(types.PaymentStatusSucceeded), types.PaymentStatusVoided, nil},
+		{"undo from a status it no longer has is a conflict", lo.ToPtr(types.PaymentStatusPending), types.PaymentStatusSucceeded, ierr.IsVersionConflict},
+	}
+	for i, tt := range tests {
+		s.Run(tt.name, func() {
+			p := &payment.Payment{
+				ID:                fmt.Sprintf("pay_bank_line_%d", i),
+				IdempotencyKey:    fmt.Sprintf("bank-line-%d", i),
+				DestinationType:   types.PaymentDestinationTypeInvoice,
+				DestinationID:     s.testData.invoice.ID,
+				PaymentMethodType: types.PaymentMethodTypeOffline,
+				PaymentStatus:     types.PaymentStatusSucceeded,
+				Amount:            decimal.NewFromInt(40),
+				Currency:          "usd",
+				BankTransactionID: lo.ToPtr("btxn_test"),
+				BaseModel:         types.GetDefaultBaseModel(ctx),
+			}
+			s.Require().NoError(s.GetStores().PaymentRepo.Create(ctx, p))
+
+			_, err := s.service.UpdatePayment(ctx, p.ID, dto.UpdatePaymentRequest{
+				PaymentStatus:    lo.ToPtr(string(types.PaymentStatusVoided)),
+				BankLineUndoFrom: tt.undoFrom,
+			})
+			if tt.wantErr != nil {
+				s.True(tt.wantErr(err), "%v", err)
+			} else {
+				s.Require().NoError(err)
+			}
+			stored, err := s.GetStores().PaymentRepo.Get(ctx, p.ID)
+			s.Require().NoError(err)
+			s.Equal(tt.wantStatus, stored.PaymentStatus)
+			s.Equal(tt.wantErr == nil, stored.Metadata[types.PaymentMetadataBankTransactionUndone] == "true")
+		})
+	}
+}
+
 // The VAPT finding: CreatePayment previously auto-generated its idempotency key
 // from time.Now() at second precision, so a client timeout + retry produced a
 // different key, bypassed the unique constraint, and inserted a second payment

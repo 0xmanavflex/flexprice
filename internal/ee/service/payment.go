@@ -63,6 +63,10 @@ func (s *paymentService) CreatePayment(ctx context.Context, req *dto.CreatePayme
 		types.PaymentDestinationTypeInvoice,
 		types.PaymentDestinationTypeCustomer,
 	}
+	if p.BankTransactionID != nil {
+		// A bank line's money kept as credit is paid into the customer's wallet.
+		allowedDestinations = append(allowedDestinations, types.PaymentDestinationTypeWallet)
+	}
 	if !lo.Contains(allowedDestinations, p.DestinationType) {
 		return nil, ierr.NewError("invalid destination type").
 			WithHint("Only invoice and auth destination types are supported").
@@ -103,6 +107,10 @@ func (s *paymentService) CreatePayment(ctx context.Context, req *dto.CreatePayme
 					"customer_id": p.DestinationID,
 				}).
 				Mark(ierr.ErrValidation)
+		}
+	case types.PaymentDestinationTypeWallet:
+		if err := s.validateWalletDestination(ctx, p); err != nil {
+			return nil, err
 		}
 	}
 
@@ -251,7 +259,9 @@ func (s *paymentService) CreatePayment(ctx context.Context, req *dto.CreatePayme
 		// Gated on the idempotency-key conflict specifically: any other
 		// constraint violation is also ErrAlreadyExists, and re-fetching by a
 		// key that was never inserted would turn it into a misleading 404.
-		if payment.IsIdempotencyKeyConflict(err) {
+		// A bank line's keys are fresh per confirmation, and its caller applies the payment it gets back, so a conflict
+		// there is an error: returning another payment would apply that one twice.
+		if payment.IsIdempotencyKeyConflict(err) && p.BankTransactionID == nil {
 			existing, fetchErr := s.PaymentRepo.GetByIdempotencyKey(ctx, p.IdempotencyKey)
 			if fetchErr != nil {
 				// The row is gone or unreadable — report the original conflict
@@ -280,6 +290,29 @@ func (s *paymentService) CreatePayment(ctx context.Context, req *dto.CreatePayme
 	}
 
 	return dto.NewPaymentResponse(p), nil
+}
+
+// validateWalletDestination checks the wallet a bank-line payment pays into exists and holds the payment's currency.
+func (s *paymentService) validateWalletDestination(ctx context.Context, p *payment.Payment) error {
+	w, err := s.WalletRepo.GetWalletByID(ctx, p.DestinationID)
+	if err != nil {
+		return ierr.WithError(err).
+			WithHint("Failed to validate wallet").
+			WithReportableDetails(map[string]interface{}{
+				"wallet_id": p.DestinationID,
+			}).
+			Mark(ierr.ErrValidation)
+	}
+	if !types.IsMatchingCurrency(w.Currency, p.Currency) {
+		return ierr.NewError("wallet currency does not match payment currency").
+			WithHint("Payment currency must match wallet currency").
+			WithReportableDetails(map[string]interface{}{
+				"wallet_currency":  w.Currency,
+				"payment_currency": p.Currency,
+			}).
+			Mark(ierr.ErrValidation)
+	}
+	return nil
 }
 
 func (s *paymentService) validateInvoicePaymentEligibility(ctx context.Context, invoice *invoice.Invoice, p *dto.CreatePaymentRequest) error {
@@ -646,12 +679,24 @@ func (s *paymentService) UpdatePayment(ctx context.Context, id string, req dto.U
 	// so the lifecycle check and the update apply as one atomic step.
 	observedStatus := p.PaymentStatus
 
+	// Undo read the payment without a lock: a refund or void since then refuses the undo.
+	if req.BankLineUndoFrom != nil && observedStatus != *req.BankLineUndoFrom {
+		return nil, ierr.NewError("payment changed since it was read").
+			WithHint("This payment changed meanwhile; reload it and try again").
+			WithReportableDetails(map[string]interface{}{
+				"payment_id":     id,
+				"read_status":    *req.BankLineUndoFrom,
+				"current_status": observedStatus,
+			}).
+			Mark(ierr.ErrVersionConflict)
+	}
+
 	if req.PaymentStatus != nil {
 		// Payment status must follow the lifecycle: without this check the update
 		// API would accept any status for any payment, including settling one
 		// without the gateway ever being involved.
 		target := types.PaymentStatus(*req.PaymentStatus)
-		if target != p.PaymentStatus && p.BankTransactionID != nil {
+		if target != p.PaymentStatus && p.BankTransactionID != nil && req.BankLineUndoFrom == nil {
 			return nil, errBankLinePayment(p)
 		}
 		if err := p.PaymentStatus.ValidateTransitionTo(target); err != nil {
@@ -763,6 +808,10 @@ func (s *paymentService) UpdatePayment(ctx context.Context, id string, req dto.U
 	}
 	if req.Metadata != nil {
 		p.Metadata = bankLineMetadata(p, *req.Metadata)
+	}
+	if req.BankLineUndoFrom != nil {
+		// Leaves the payment out of the line's payments, so a later confirmation of the line starts afresh.
+		p.Metadata = lo.Assign(p.Metadata, types.Metadata{types.PaymentMetadataBankTransactionUndone: "true"})
 	}
 
 	// Conditioned on the status observed before any mutation, whether or not
