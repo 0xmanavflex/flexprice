@@ -112,6 +112,7 @@ func (s *paymentMatchingService) UpdateBankTransaction(ctx context.Context, id s
 		if !line.IsPending() {
 			return s.notPending(line, "edited")
 		}
+		edit := bankline.NewBuilder(line)
 		if req.CustomerID != nil {
 			customerID := strings.TrimSpace(*req.CustomerID)
 			if customerID != "" {
@@ -119,30 +120,31 @@ func (s *paymentMatchingService) UpdateBankTransaction(ctx context.Context, id s
 					return err
 				}
 			}
-			line.CustomerID = lo.EmptyableToPtr(customerID)
+			edit.WithCustomerID(lo.EmptyableToPtr(customerID))
 		}
 		if req.Split != nil {
-			if _, err := s.checkSplit(txCtx, line, line.ChosenCustomerID(), req.Split); err != nil {
+			staged := edit.Build()
+			if _, err := s.checkSplit(txCtx, staged, staged.ChosenCustomerID(), req.Split); err != nil {
 				return err
 			}
-			line.Split = req.Split
+			edit.WithSplit(req.Split)
 			// The split was checked against this customer: it stays with the split when the suggestion changes.
-			if line.CustomerID == nil {
-				line.CustomerID = lo.EmptyableToPtr(line.ChosenCustomerID())
+			if staged.CustomerID == nil {
+				edit.WithCustomerID(lo.EmptyableToPtr(staged.ChosenCustomerID()))
 			}
 		}
 		// A saved split made for the previous customer is cleared when it no longer fits the new one.
 		if req.CustomerID != nil && req.Split == nil && line.Split != nil {
-			_, err := s.checkSplit(txCtx, line, line.ChosenCustomerID(), line.Split)
+			staged := edit.Build()
+			_, err := s.checkSplit(txCtx, staged, staged.ChosenCustomerID(), staged.Split)
 			switch {
 			case ierr.IsValidation(err) || ierr.IsNotFound(err) || ierr.IsVersionConflict(err):
-				line.Split = nil
+				edit.WithSplit(nil)
 			case err != nil:
 				return err
 			}
 		}
-		line.UpdatedAt = clock.Now()
-		return s.BankTransactionRepo.Update(txCtx, line)
+		return s.BankTransactionRepo.Update(txCtx, edit.WithUpdatedAt(clock.Now()).Build())
 	})
 	if err != nil {
 		return nil, err

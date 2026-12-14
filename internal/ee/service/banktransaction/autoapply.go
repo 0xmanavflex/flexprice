@@ -158,10 +158,8 @@ func (s *paymentMatchingService) recordAutoApplyError(ctx context.Context, lineI
 		if err != nil || !line.IsPending() {
 			return err
 		}
-		evidence := *line.Evidence()
-		evidence.AutoApplyError = autoApplyFailedReason
-		line.MatchEvidence = &evidence
-		return s.BankTransactionRepo.SaveSuggestion(txCtx, line)
+		noted := bankline.NewBuilder(line).WithAutoApply(line.Evidence().AutoApplied, autoApplyFailedReason).Build()
+		return s.BankTransactionRepo.SaveSuggestion(txCtx, noted)
 	})
 	if err != nil {
 		s.Logger.Error(ctx, "failed to note that auto-apply could not confirm a bank transaction", "error", err, "bank_transaction_id", lineID)

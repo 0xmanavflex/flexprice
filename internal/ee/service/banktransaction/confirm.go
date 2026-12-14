@@ -116,9 +116,7 @@ func (s *paymentMatchingService) confirm(ctx context.Context, id string, req dto
 		if autoApplied || line.Evidence().AutoApplied || line.Evidence().AutoApplyError != "" {
 			// Says who confirmed this time: an earlier auto-apply undone, or its failure note, no longer holds.
 			// The evidence is a suggestion field, saved only while the line is still PENDING.
-			evidence := *line.Evidence()
-			evidence.AutoApplied, evidence.AutoApplyError = autoApplied, ""
-			line.MatchEvidence, line.UpdatedAt = &evidence, now
+			line = bankline.NewBuilder(line).WithAutoApply(autoApplied, "").WithUpdatedAt(now).Build()
 			if err := s.BankTransactionRepo.SaveSuggestion(txCtx, line); err != nil {
 				return err
 			}
