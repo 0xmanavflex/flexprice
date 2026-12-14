@@ -225,11 +225,6 @@ func (s *paymentMatchingService) payInvoice(ctx context.Context, line *bankline.
 // payWallet keeps money as the customer's credit: a payment into their prepaid wallet in the line's currency (created
 // when missing) and the wallet credit it pays for. It returns the payment's id.
 func (s *paymentMatchingService) payWallet(ctx context.Context, line *bankline.BankTransaction, customerID string, amount decimal.Decimal, token string) (string, error) {
-	// EnsurePrepaidWallet reads then creates; two confirmations crediting one customer must not both create a wallet.
-	walletKey := "prepaid_wallet:" + customerID + ":" + strings.ToLower(line.Currency)
-	if err := s.DB.LockWithWait(ctx, postgres.LockRequest{Key: walletKey}); err != nil {
-		return "", ierr.WithError(err).WithHint("Failed to acquire the customer's wallet lock").Mark(ierr.ErrInternal)
-	}
 	wallets := service.NewWalletService(s.ServiceParams)
 	w, err := wallets.EnsurePrepaidWallet(ctx, customerID, line.Currency)
 	if err != nil {

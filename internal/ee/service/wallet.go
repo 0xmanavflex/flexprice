@@ -362,25 +362,38 @@ func (s *walletService) EnsurePrepaidWallet(ctx context.Context, customerID, cur
 			Mark(ierr.ErrValidation)
 	}
 
-	wallets, err := s.GetWalletsByCustomerID(ctx, customerID)
+	// Read then create under one lock per customer and currency, held to the commit: two callers (a bank line's
+	// confirmation, a refund) never both create a wallet.
+	var resolved *dto.WalletResponse
+	err := s.DB.WithTx(ctx, func(txCtx context.Context) error {
+		lock := postgres.LockRequest{Key: "prepaid_wallet:" + customerID + ":" + strings.ToLower(currency)}
+		if err := s.DB.LockWithWait(txCtx, lock); err != nil {
+			return ierr.WithError(err).WithHint("Failed to acquire the customer's wallet lock").Mark(ierr.ErrInternal)
+		}
+		wallets, err := s.GetWalletsByCustomerID(txCtx, customerID)
+		if err != nil {
+			return err
+		}
+		for _, w := range wallets {
+			if w.WalletStatus == types.WalletStatusActive &&
+				types.IsMatchingCurrency(w.Currency, currency) &&
+				w.WalletType == types.WalletTypePrePaid {
+				resolved = w
+				return nil
+			}
+		}
+		resolved, err = s.CreateWallet(txCtx, &dto.CreateWalletRequest{
+			CustomerID:     customerID,
+			Currency:       currency,
+			ConversionRate: decimal.NewFromInt(1),
+			WalletType:     types.WalletTypePrePaid,
+		})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	for _, w := range wallets {
-		if w.WalletStatus == types.WalletStatusActive &&
-			types.IsMatchingCurrency(w.Currency, currency) &&
-			w.WalletType == types.WalletTypePrePaid {
-			return w, nil
-		}
-	}
-
-	return s.CreateWallet(ctx, &dto.CreateWalletRequest{
-		CustomerID:     customerID,
-		Currency:       currency,
-		ConversionRate: decimal.NewFromInt(1),
-		WalletType:     types.WalletTypePrePaid,
-	})
+	return resolved, nil
 }
 
 func (s *walletService) GetWalletsByCustomerID(ctx context.Context, customerID string) ([]*dto.WalletResponse, error) {
