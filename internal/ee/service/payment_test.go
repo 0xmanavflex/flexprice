@@ -556,6 +556,19 @@ func (s *PaymentServiceSuite) TestCreatePayment_CustomerDestination_ValidatesCus
 		s.True(ierr.IsValidation(err), "expected validation-class error (not 500), got: %v", err)
 	})
 
+	s.Run("amount_finer_than_the_currency_rejected", func() {
+		req := &dto.CreatePaymentRequest{
+			DestinationType:   types.PaymentDestinationTypeCustomer,
+			DestinationID:     s.testData.customer.ID,
+			PaymentMethodType: types.PaymentMethodTypeCard,
+			Amount:            decimal.RequireFromString("12.345"),
+			Currency:          "usd",
+			ProcessPayment:    false,
+		}
+		_, err := s.service.CreatePayment(ctx, req)
+		s.True(ierr.IsValidation(err), "a third decimal on USD is refused, not rounded: %v", err)
+	})
+
 	s.Run("existing_customer_ok", func() {
 		req := &dto.CreatePaymentRequest{
 			DestinationType:   types.PaymentDestinationTypeCustomer,

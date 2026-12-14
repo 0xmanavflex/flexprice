@@ -305,6 +305,11 @@ func (r *CreatePaymentRequest) ToPayment(ctx context.Context) (*payment.Payment,
 	if err := types.ValidateCurrencyCode(r.Currency); err != nil {
 		return nil, err
 	}
+	if !r.Amount.Equal(types.RoundToCurrencyPrecision(r.Amount, r.Currency)) {
+		return nil, ierr.NewErrorf("amount %s has more decimals than %s allows", r.Amount, strings.ToUpper(r.Currency)).
+			WithHintf("Round each amount to %d decimal places", types.GetCurrencyPrecision(r.Currency)).
+			Mark(ierr.ErrValidation)
+	}
 
 	if err := r.GatewayOptions.Validate(r.PaymentMethodType, r.PaymentGateway); err != nil {
 		return nil, err
