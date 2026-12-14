@@ -79,11 +79,12 @@ const (
 	// statementMaxRows and statementMaxColumns bound what one statement may hold.
 	statementMaxRows    = 50000
 	statementMaxColumns = 256
-	// statementTopRows and statementTopCellChars bound the rows shown for choosing the header row.
-	statementTopRows      = 20
-	statementTopCellChars = 200
 	// statementHeaderScanRows is how many leading rows are searched for the header row.
 	statementHeaderScanRows = 60
+	// statementTopRows and statementTopCellChars bound the rows shown for choosing the header row: every row detection
+	// may pick is one the person can pick too.
+	statementTopRows      = statementHeaderScanRows
+	statementTopCellChars = 200
 	// statementErrUnreadableDate is the error of a row whose date does not read in the chosen order.
 	statementErrUnreadableDate = "unreadable date"
 	// statementNarrationHeaderWeight favours a candidate header row with a narration column over a summary row.

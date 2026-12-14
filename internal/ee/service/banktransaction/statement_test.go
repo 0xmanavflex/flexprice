@@ -737,9 +737,10 @@ func TestStatementParser_FindsTheHeaderAfterALongPreamble(t *testing.T) {
 	require.Equal(t, []string{"Txn Date", "Description", "Credit"}, table.headers)
 	require.Equal(t, 45, table.headerRow)
 	require.Len(t, table.preamble, 45)
-	require.Len(t, table.topRows, statementTopRows, "the header row picker shows the first 20 rows")
+	require.Len(t, table.topRows, 47, "the picker shows every row detection searches, here the whole file")
 	require.Equal(t, paymentmatching.RawRow{Index: 0, Cells: []string{"Statement line 0 of the bank's title block"}}, table.topRows[0])
 	require.Equal(t, 19, table.topRows[19].Index)
+	require.Equal(t, 45, table.topRows[45].Index, "the detected header row is one the person can pick")
 }
 
 func TestStatementParser_UsesTheSheetThatHoldsTheTable(t *testing.T) {
