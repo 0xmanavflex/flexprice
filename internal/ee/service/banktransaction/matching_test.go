@@ -864,6 +864,14 @@ func (s *PaymentMatchingSuite) TestBatchWithoutIDsConfirmsAPageAtATime() {
 	}
 	s.Require().NoError(s.GetStores().BankTransactionRepo.CreateBulk(ctx, lines))
 
+	dry, err := s.matching.ConfirmBatch(ctx, dto.ConfirmBatchRequest{ReceivedFrom: lo.ToPtr(day), DryRun: true})
+	s.Require().NoError(err)
+	s.Equal(confirmBatchMax, dry.WouldConfirm, "a dry run counts what one request would confirm")
+	s.True(dry.HasMore)
+	s.Zero(dry.Confirmed)
+	s.Equal([]dto.ConfirmBatchCurrencyTotal{{Currency: "usd", Count: confirmBatchMax, Amount: decimal.NewFromInt(10 * confirmBatchMax)}}, dry.ByCurrency)
+	s.Equal(types.BankTransactionStatusPending, s.line(ctx, lines[0].ID).ReconciliationStatus, "a dry run writes nothing")
+
 	first, err := s.matching.ConfirmBatch(ctx, dto.ConfirmBatchRequest{ReceivedFrom: lo.ToPtr(day)})
 	s.Require().NoError(err)
 	s.Equal(confirmBatchMax, first.Confirmed)

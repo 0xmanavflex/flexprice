@@ -363,5 +363,6 @@ func (s *PaymentMatchingSuite) TestAutoApplyExistingLines() {
 		again, err := s.matching.ConfirmBatch(ctx, dto.ConfirmBatchRequest{AutoApply: true, DryRun: true})
 		s.Require().NoError(err)
 		s.Equal(0, again.WouldConfirm)
+		s.NotNil(again.ByCurrency, "an empty dry run lists no currencies, not null")
 	})
 }

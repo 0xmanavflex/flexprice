@@ -21,18 +21,24 @@ func (s *paymentMatchingService) ConfirmBatch(ctx context.Context, req dto.Confi
 	if req.AutoApply {
 		return s.confirmAutoApplicable(ctx, req)
 	}
+	if req.DryRun {
+		return s.dryRunExact(ctx, req)
+	}
+
 	ids := lo.Uniq(req.IDs)
 	hasMore := false
 	if len(ids) == 0 {
-		var err error
-		if ids, err = s.exactSuggestions(ctx, req); err != nil {
+		lines, err := s.exactSuggestions(ctx, req)
+		if err != nil {
 			return nil, err
 		}
+		ids = lo.Map(lines, func(line *bankline.BankTransaction, _ int) string { return line.ID })
 		if len(ids) > confirmBatchMax {
 			ids, hasMore = ids[:confirmBatchMax], true
 		}
 	}
-	resp := &dto.ConfirmBatchResponse{Items: make([]*dto.ConfirmBatchItem, 0, len(ids)), HasMore: hasMore}
+	resp := newBatchResponse(len(ids))
+	resp.HasMore = hasMore
 	for _, id := range ids {
 		item := s.confirmSuggestion(ctx, id, req.Currency)
 		switch item.Result {
@@ -50,10 +56,63 @@ func (s *paymentMatchingService) ConfirmBatch(ctx context.Context, req dto.Confi
 	return resp, nil
 }
 
+func newBatchResponse(capacity int) *dto.ConfirmBatchResponse {
+	return &dto.ConfirmBatchResponse{Items: make([]*dto.ConfirmBatchItem, 0, capacity), ByCurrency: []dto.ConfirmBatchCurrencyTotal{}}
+}
+
+// dryRunExact counts the exact suggestions a batch would confirm, the request's ids or the range's, writing nothing.
+func (s *paymentMatchingService) dryRunExact(ctx context.Context, req dto.ConfirmBatchRequest) (*dto.ConfirmBatchResponse, error) {
+	var lines []*bankline.BankTransaction
+	var err error
+	if len(req.IDs) > 0 {
+		filter := types.NewNoLimitBankTransactionFilter()
+		filter.IDs = lo.Uniq(req.IDs)
+		lines, err = s.BankTransactionRepo.List(ctx, filter)
+	} else {
+		lines, err = s.exactSuggestions(ctx, req)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.countQualifying(ctx, lines, s.exactGuard(req.Currency))
+}
+
+// countQualifying is a dry run's answer: the lines the guard accepts, at most confirmBatchMax of them, with has_more
+// set when more qualify, and their count and amount per currency.
+func (s *paymentMatchingService) countQualifying(ctx context.Context, lines []*bankline.BankTransaction, guard confirmGuard) (*dto.ConfirmBatchResponse, error) {
+	resp := newBatchResponse(len(lines))
+	byCurrency := map[string]int{}
+	for _, line := range lines {
+		ok, err := guard(ctx, line)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		if resp.WouldConfirm == confirmBatchMax {
+			resp.HasMore = true
+			break
+		}
+		resp.WouldConfirm++
+		resp.Items = append(resp.Items, &dto.ConfirmBatchItem{ID: line.ID, Result: batchWouldConfirm})
+		index, seen := byCurrency[line.Currency]
+		if !seen {
+			index = len(resp.ByCurrency)
+			byCurrency[line.Currency] = index
+			resp.ByCurrency = append(resp.ByCurrency, dto.ConfirmBatchCurrencyTotal{Currency: line.Currency})
+		}
+		resp.ByCurrency[index].Count++
+		resp.ByCurrency[index].Amount = resp.ByCurrency[index].Amount.Add(line.Amount)
+	}
+	sort.Slice(resp.ByCurrency, func(i, j int) bool { return resp.ByCurrency[i].Currency < resp.ByCurrency[j].Currency })
+	return resp, nil
+}
+
 // exactSuggestions are the PENDING EXACT_MATCH lines received in the request's range, one more than a batch confirms at
 // most.
-func (s *paymentMatchingService) exactSuggestions(ctx context.Context, req dto.ConfirmBatchRequest) ([]string, error) {
-	var ids []string
+func (s *paymentMatchingService) exactSuggestions(ctx context.Context, req dto.ConfirmBatchRequest) ([]*bankline.BankTransaction, error) {
+	var found []*bankline.BankTransaction
 	for offset := 0; ; offset += confirmBatchPageSize {
 		filter := &types.TransactionFilter{
 			QueryFilter:     types.NewDefaultQueryFilter(),
@@ -68,11 +127,9 @@ func (s *paymentMatchingService) exactSuggestions(ctx context.Context, req dto.C
 		if err != nil {
 			return nil, err
 		}
-		for _, line := range lines {
-			ids = append(ids, line.ID)
-		}
-		if len(lines) < confirmBatchPageSize || len(ids) > confirmBatchMax {
-			return ids, nil
+		found = append(found, lines...)
+		if len(lines) < confirmBatchPageSize || len(found) > confirmBatchMax {
+			return found, nil
 		}
 	}
 }
@@ -118,35 +175,14 @@ func (s *paymentMatchingService) confirmAutoApplicable(ctx context.Context, req 
 		return nil, err
 	}
 
-	resp := &dto.ConfirmBatchResponse{Items: make([]*dto.ConfirmBatchItem, 0, len(lines))}
 	guard := func(ctx context.Context, line *bankline.BankTransaction) (bool, error) {
 		return s.qualifiesForAutoApply(ctx, line, minConfidence)
 	}
 	if req.DryRun {
-		byCurrency := map[string]int{}
-		for _, line := range lines {
-			ok, err := guard(ctx, line)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
-			resp.WouldConfirm++
-			resp.Items = append(resp.Items, &dto.ConfirmBatchItem{ID: line.ID, Result: batchWouldConfirm})
-			index, seen := byCurrency[line.Currency]
-			if !seen {
-				index = len(resp.ByCurrency)
-				byCurrency[line.Currency] = index
-				resp.ByCurrency = append(resp.ByCurrency, dto.ConfirmBatchCurrencyTotal{Currency: line.Currency})
-			}
-			resp.ByCurrency[index].Count++
-			resp.ByCurrency[index].Amount = resp.ByCurrency[index].Amount.Add(line.Amount)
-		}
-		sort.Slice(resp.ByCurrency, func(i, j int) bool { return resp.ByCurrency[i].Currency < resp.ByCurrency[j].Currency })
-		return resp, nil
+		return s.countQualifying(ctx, lines, guard)
 	}
 
+	resp := newBatchResponse(len(lines))
 	// Without ids the batch confirms at most confirmBatchMax qualifying lines; the guard runs again under each lock.
 	qualifying := lines
 	if len(req.IDs) == 0 {
