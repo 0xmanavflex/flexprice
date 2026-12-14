@@ -82,7 +82,11 @@ func (s *paymentMatchingService) InvoiceCandidates(ctx context.Context, invoiceI
 	sort.SliceStable(matches, func(i, j int) bool { return matches[i].score > matches[j].score })
 	matches = matches[:min(len(matches), invoiceCandidatesMax)]
 
-	items, err := s.bankResponses(ctx, lo.Map(matches, func(m scored, _ int) *bankline.BankTransaction { return m.line }))
+	processing, err := s.processingFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.bankResponses(ctx, lo.Map(matches, func(m scored, _ int) *bankline.BankTransaction { return m.line }), processing)
 	if err != nil {
 		return nil, err
 	}

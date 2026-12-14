@@ -262,7 +262,7 @@ func (s *paymentImportService) ListImports(ctx context.Context, filter *types.Qu
 }
 
 // valueDateAtNoon stores a statement's calendar date at 12:00 UTC: it reads as that same date in every timezone from
-// UTC-11 to UTC+12, where midnight UTC shows as the day before anywhere west of UTC.
+// UTC-11 to UTC+11, where midnight UTC shows as the day before anywhere west of UTC.
 func valueDateAtNoon(date time.Time) time.Time {
 	return time.Date(date.Year(), date.Month(), date.Day(), 12, 0, 0, 0, time.UTC)
 }

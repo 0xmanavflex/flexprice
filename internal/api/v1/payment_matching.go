@@ -457,6 +457,10 @@ func (h *PaymentMatchingHandler) ListCustomerAliases(c *gin.Context) {
 		c.Error(ierr.WithError(err).WithHint("Invalid filter parameters").Mark(ierr.ErrValidation))
 		return
 	}
+	if err := filter.Validate(); err != nil {
+		c.Error(err)
+		return
+	}
 	resp, err := h.matching.ListCustomerAliases(c.Request.Context(), c.Query("customer_id"), &filter)
 	if err != nil {
 		c.Error(err)
@@ -482,10 +486,13 @@ func (h *PaymentMatchingHandler) DeleteCustomerAlias(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// maxOptionalJSONBodyBytes caps a confirm or classify body; the largest, a split over many invoices, is a few KB.
+const maxOptionalJSONBodyBytes = 1 << 20
+
 // bindOptionalJSON binds a JSON body that may be left out: an empty body, whatever its Content-Length says (chunked
-// requests send -1), leaves req as it is; a malformed one is a 400.
+// requests send -1), leaves req as it is; a malformed or oversized one is a 400.
 func bindOptionalJSON(c *gin.Context, req any) error {
-	body, err := io.ReadAll(c.Request.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxOptionalJSONBodyBytes))
 	if err != nil {
 		return ierr.WithError(err).WithHint("Invalid request body").Mark(ierr.ErrValidation)
 	}

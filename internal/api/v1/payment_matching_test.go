@@ -32,6 +32,7 @@ func TestBindOptionalJSON(t *testing.T) {
 		{name: "no body", body: "", contentLength: 0},
 		{name: "chunked empty body", body: "  \n", contentLength: -1},
 		{name: "malformed body", body: `{"customer_id":`, contentLength: -1, wantErr: true},
+		{name: "oversized body", body: `{"customer_id":"` + strings.Repeat("x", maxOptionalJSONBodyBytes) + `"}`, contentLength: -1, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -280,7 +280,7 @@ func (s *PaymentMatchingSuite) TestConfirmDatesTheInvoicePaymentByValueDate() {
 	s.Require().NoError(err)
 	inv := s.invoice(ctx, "inv_MOCK-ND-45")
 	s.Require().NotNil(inv.PaidAt)
-	// The statement's date is kept at noon UTC, so it reads as 20 Nov from UTC-11 to UTC+12.
+	// The statement's date is kept at noon UTC, so it reads as 20 Nov from UTC-11 to UTC+11.
 	want := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	s.True(want.Equal(*inv.PaidAt), "paid_at %s", inv.PaidAt)
 	s.True(want.Equal(s.line(ctx, ember.ID).ValueDate))

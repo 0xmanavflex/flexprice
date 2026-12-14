@@ -43,7 +43,7 @@ func (s *paymentMatchingService) ListTransactions(ctx context.Context, filter *t
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.transactionResponses(ctx, lines)
+	items, err := s.transactionResponses(ctx, lines, filter.ProcessingFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +113,8 @@ func (s *paymentMatchingService) addSearchMatches(ctx context.Context, filter *t
 }
 
 // transactionResponses builds the grid's rows from the page's lines, in the page's order.
-func (s *paymentMatchingService) transactionResponses(ctx context.Context, lines []*bankline.BankTransaction) ([]*dto.TransactionResponse, error) {
-	responses, err := s.bankResponses(ctx, lines)
+func (s *paymentMatchingService) transactionResponses(ctx context.Context, lines []*bankline.BankTransaction, processing []string) ([]*dto.TransactionResponse, error) {
+	responses, err := s.bankResponses(ctx, lines, processing)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,11 @@ func (s *paymentMatchingService) GetBankTransaction(ctx context.Context, id stri
 }
 
 func (s *paymentMatchingService) bankResponse(ctx context.Context, line *bankline.BankTransaction) (*dto.BankTransactionResponse, error) {
-	responses, err := s.bankResponses(ctx, []*bankline.BankTransaction{line})
+	processing, err := s.processingFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	responses, err := s.bankResponses(ctx, []*bankline.BankTransaction{line}, processing)
 	if err != nil {
 		return nil, err
 	}
@@ -146,8 +150,8 @@ func (s *paymentMatchingService) bankResponse(ctx context.Context, line *banklin
 }
 
 // bankResponses builds the responses for lines: names, invoice numbers, the payments a confirmation wrote, whether it
-// can be undone, and whether the line is still being classified.
-func (s *paymentMatchingService) bankResponses(ctx context.Context, lines []*bankline.BankTransaction) ([]*dto.BankTransactionResponse, error) {
+// can be undone, and whether the line is still being classified (its file is among the processing files).
+func (s *paymentMatchingService) bankResponses(ctx context.Context, lines []*bankline.BankTransaction, processing []string) ([]*dto.BankTransactionResponse, error) {
 	if len(lines) == 0 {
 		return []*dto.BankTransactionResponse{}, nil
 	}
@@ -198,10 +202,6 @@ func (s *paymentMatchingService) bankResponses(ctx context.Context, lines []*ban
 		}
 	}
 	actors, err := s.actorNames(ctx, lo.Uniq(lo.Compact(actorIDs)))
-	if err != nil {
-		return nil, err
-	}
-	processing, err := s.processingFiles(ctx)
 	if err != nil {
 		return nil, err
 	}

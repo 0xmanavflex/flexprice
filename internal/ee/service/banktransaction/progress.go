@@ -13,6 +13,8 @@ import (
 )
 
 func (s *paymentImportService) Progress(ctx context.Context, fileSHA256 string) (*dto.PaymentImportProgressResponse, error) {
+	// Counts come from the writer: a poll right after the import commits must not read a lagging replica.
+	ctx = types.WithForceWriter(ctx)
 	// The run is read before the counts: a run that ends in between then still has its final counts read.
 	run := s.runningImport(ctx, s.Logger, fileSHA256)
 	counts, err := s.BankTransactionRepo.ImportProgress(ctx, fileSHA256)
