@@ -112,10 +112,12 @@ func (s *paymentMatchingService) confirm(ctx context.Context, id string, req dto
 		}
 
 		now := clock.Now()
-		if types.GetUserID(txCtx) == types.ActorIDBankAutoApply {
+		autoApplied := types.GetUserID(txCtx) == types.ActorIDBankAutoApply
+		if autoApplied || line.Evidence().AutoApplied || line.Evidence().AutoApplyError != "" {
+			// Says who confirmed this time: an earlier auto-apply undone, or its failure note, no longer holds.
 			// The evidence is a suggestion field, saved only while the line is still PENDING.
 			evidence := *line.Evidence()
-			evidence.AutoApplied, evidence.AutoApplyError = true, ""
+			evidence.AutoApplied, evidence.AutoApplyError = autoApplied, ""
 			line.MatchEvidence, line.UpdatedAt = &evidence, now
 			if err := s.BankTransactionRepo.SaveSuggestion(txCtx, line); err != nil {
 				return err
@@ -145,7 +147,8 @@ func (s *paymentMatchingService) confirm(ctx context.Context, id string, req dto
 
 // isExactSuggestion is a PENDING line whose suggestion is an exact match with a split, in the currency when one is set.
 func (s *paymentMatchingService) isExactSuggestion(line *bankline.BankTransaction, currency string) bool {
-	return line.IsPending() && lo.FromPtr(line.Classification) == types.MatchClassificationExactMatch && line.ChosenSplit() != nil &&
+	// A split a person saved is theirs to confirm, even on an exact match.
+	return line.IsPending() && lo.FromPtr(line.Classification) == types.MatchClassificationExactMatch && line.Split == nil && line.SuggestedSplit != nil &&
 		(currency == "" || types.IsMatchingCurrency(line.Currency, currency))
 }
 
@@ -310,6 +313,8 @@ func (s *paymentMatchingService) Reopen(ctx context.Context, id string, req dto.
 		return nil, err
 	}
 	if undone != nil {
+		// The payer this confirmation taught is forgotten first, so the re-match does not lean on it.
+		s.forgetPayer(ctx, undone.ID, lo.FromPtr(undone.CustomerID))
 		// The customer's invoices are open again: their pending lines, this one included, are suggested afresh, after
 		// the commit so the re-match holds none of the undo's locks.
 		if err := s.classify(ctx, classifyScope{customerIDs: []string{lo.FromPtr(undone.CustomerID)}}); err != nil {
@@ -322,7 +327,6 @@ func (s *paymentMatchingService) Reopen(ctx context.Context, id string, req dto.
 		service.PostPaymentJournal(ctx, s.ServiceParams, v.payment.ID)
 	}
 	if undone != nil {
-		s.forgetPayer(ctx, undone.ID, lo.FromPtr(undone.CustomerID))
 		s.Logger.Info(ctx, "undid a bank transaction confirmation; what its invoices becoming paid triggered is not reversed",
 			"bank_transaction_id", undone.ID, "voided_payments", len(voided))
 	}

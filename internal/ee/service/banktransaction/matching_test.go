@@ -579,6 +579,15 @@ func (s *PaymentMatchingSuite) TestConfirmValidatesTheSplit() {
 	s.Empty(s.payments(ctx), "a refused confirmation writes nothing")
 	s.Equal(types.BankTransactionStatusPending, s.line(ctx, ember.ID).ReconciliationStatus)
 
+	s.Run("a split saved without a customer keeps the customer it was checked for", func() {
+		line := s.line(ctx, got["COBALT ANALYTICS"].ID)
+		s.Require().Nil(line.CustomerID)
+		s.Require().NotEmpty(lo.FromPtr(line.SuggestedCustomerID))
+		_, err := s.matching.UpdateBankTransaction(ctx, line.ID, dto.UpdateBankTransactionRequest{Split: split(line.Amount.IntPart(), 0)})
+		s.Require().NoError(err)
+		s.Equal(line.SuggestedCustomerID, s.line(ctx, line.ID).CustomerID)
+	})
+
 	s.Run("an invoice paid elsewhere since the split was saved is a 409", func() {
 		_, err := s.matching.UpdateBankTransaction(ctx, ember.ID, dto.UpdateBankTransactionRequest{CustomerID: lo.ToPtr("cust_ember"), Split: split(0, 0, pays("inv_MOCK-ND-45", 9065))})
 		s.Require().NoError(err)
@@ -1116,6 +1125,14 @@ func (s *PaymentMatchingSuite) TestRequestValidation() {
 	s.True(ierr.IsValidation(err), "%v", err)
 	_, err = s.matching.MarkDuplicate(ctx, "btxn_any", dto.MarkDuplicateRequest{DuplicateOfID: "btxn_any"})
 	s.True(ierr.IsValidation(err), "%v", err)
+
+	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
+	got := s.classifications(ctx)
+	first, second := got["EMBER FOODS"].ID, got["HOOLI INC"].ID
+	_, err = s.matching.MarkDuplicate(ctx, first, dto.MarkDuplicateRequest{DuplicateOfID: second})
+	s.Require().NoError(err)
+	_, err = s.matching.MarkDuplicate(ctx, second, dto.MarkDuplicateRequest{DuplicateOfID: first})
+	s.True(ierr.IsValidation(err), "two lines never duplicate each other: %v", err)
 }
 
 func (s *PaymentMatchingSuite) TestRematchAfterAnInvoiceChangeIsScopedToItsCustomer() {

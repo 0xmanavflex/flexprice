@@ -277,6 +277,12 @@ func (s *PaymentMatchingSuite) TestAutoApplyFailureLeavesTheLineForAPerson() {
 	s.Equal(types.MatchClassificationExactMatch, lo.FromPtr(line.Classification))
 	s.Equal(autoApplyFailedReason, line.Evidence().AutoApplyError, "a fixed reason, never the error's own text")
 	s.False(line.Evidence().AutoApplied)
+
+	_, err = s.matching.Confirm(ctx, line.ID, dto.ConfirmBankTransactionRequest{})
+	s.Require().NoError(err)
+	confirmed := s.line(ctx, line.ID)
+	s.Empty(confirmed.Evidence().AutoApplyError, "a person's confirmation clears the failure note")
+	s.False(confirmed.Evidence().AutoApplied)
 }
 
 // failingPayments refuses to write a payment.

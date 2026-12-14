@@ -121,6 +121,10 @@ func (s *paymentMatchingService) UpdateBankTransaction(ctx context.Context, id s
 				return err
 			}
 			line.Split = req.Split
+			// The split was checked against this customer: it stays with the split when the suggestion changes.
+			if line.CustomerID == nil {
+				line.CustomerID = lo.EmptyableToPtr(line.ChosenCustomerID())
+			}
 		}
 		// A saved split made for the previous customer is cleared when it no longer fits the new one.
 		if req.CustomerID != nil && req.Split == nil && line.Split != nil {
@@ -176,8 +180,14 @@ func (s *paymentMatchingService) MarkDuplicate(ctx context.Context, id string, r
 		return nil, ierr.NewError("a line cannot duplicate itself").WithHint("Name the earlier line this one repeats").Mark(ierr.ErrValidation)
 	}
 	err := s.DB.WithTx(ctx, func(txCtx context.Context) error {
-		if _, err := s.BankTransactionRepo.Get(txCtx, req.DuplicateOfID); err != nil {
+		original, err := s.BankTransactionRepo.Get(txCtx, req.DuplicateOfID)
+		if err != nil {
 			return err
+		}
+		if original.ReconciliationStatus == types.BankTransactionStatusDuplicate {
+			return ierr.NewError("the named line is itself a duplicate").
+				WithHint("Name the original line, not a duplicate of it").
+				Mark(ierr.ErrValidation)
 		}
 		line, err := s.BankTransactionRepo.GetForUpdate(txCtx, id)
 		if err != nil {

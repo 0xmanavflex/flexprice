@@ -3,6 +3,7 @@ package banktransaction
 import (
 	"context"
 	"errors"
+	"testing"
 	"time"
 
 	cerrors "github.com/cockroachdb/errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/flexprice/flexprice/internal/types"
 	"github.com/samber/lo"
 	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
 )
 
 // hookDB runs post-commit hooks the way the real client does: after fn succeeds, and never after it fails.
@@ -521,4 +523,19 @@ func (s *PaymentMatchingSuite) TestReconcilePaymentStatusLocksTheInvoice() {
 	s.Require().NoError(service.NewInvoiceService(params).ReconcilePaymentStatus(ctx, "inv_MOCK-ND-45", types.PaymentStatusPending, &amount))
 	s.Equal([]string{"inv_MOCK-ND-45"}, recorder.locked)
 	s.True(decimal.NewFromInt(8965).Equal(s.invoice(ctx, "inv_MOCK-ND-45").AmountRemaining))
+}
+
+// confirm-batch takes only the matcher's exact suggestion: a split a person saved is theirs to confirm.
+func TestIsExactSuggestion(t *testing.T) {
+	suggested := &types.BankTransactionSplit{Lines: []types.BankTransactionSplitLine{{InvoiceID: "inv_1", Amount: decimal.NewFromInt(100)}}}
+	line := func(split *types.BankTransactionSplit) *bankline.BankTransaction {
+		return &bankline.BankTransaction{
+			ReconciliationStatus: types.BankTransactionStatusPending, Classification: lo.ToPtr(types.MatchClassificationExactMatch),
+			Currency: "usd", SuggestedSplit: suggested, Split: split,
+		}
+	}
+	s := &paymentMatchingService{}
+	require.True(t, s.isExactSuggestion(line(nil), ""))
+	require.False(t, s.isExactSuggestion(line(&types.BankTransactionSplit{WrittenOffAmount: decimal.NewFromInt(100)}), ""), "a person's write-off")
+	require.False(t, s.isExactSuggestion(line(nil), "inr"), "another currency")
 }
