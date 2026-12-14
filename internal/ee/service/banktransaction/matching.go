@@ -257,7 +257,13 @@ func (s *paymentMatchingService) checkSplitInvoice(inv *invoice.Invoice, l types
 			Mark(ierr.ErrValidation)
 	case !types.IsMatchingCurrency(inv.Currency, currency):
 		return ierr.NewErrorf("invoice %s is in %s, the line in %s", l.InvoiceID, inv.Currency, currency).WithHint("Choose an invoice in the line's currency").WithReportableDetails(details).Mark(ierr.ErrValidation)
+	case l.Amount.GreaterThan(inv.AmountDue):
+		return ierr.NewErrorf("invoice %s is for %s, less than %s", l.InvoiceID, inv.AmountDue, l.Amount).
+			WithHint("Put no more on an invoice than it owes; keep the rest as credit or write it off").
+			WithReportableDetails(details).
+			Mark(ierr.ErrValidation)
 	case l.Amount.GreaterThan(inv.AmountRemaining):
+		// It fit the invoice; other payments since then took the room, so it is a conflict, not a bad request.
 		return ierr.NewErrorf("invoice %s owes %s, less than %s", l.InvoiceID, inv.AmountRemaining, l.Amount).
 			WithHint("Put no more on an invoice than it owes; keep the rest as credit or write it off").
 			WithReportableDetails(details).

@@ -559,7 +559,7 @@ func (s *PaymentMatchingSuite) TestConfirmValidatesTheSplit() {
 		"nothing chosen and nothing suggested": {hooli.ID, dto.ConfirmBankTransactionRequest{}, ierr.IsValidation},
 		"a split that does not add up":         {ember.ID, dto.ConfirmBankTransactionRequest{Split: split(0, 0, pays("inv_MOCK-ND-45", 9000))}, ierr.IsValidation},
 		"an invoice of another customer":       {ember.ID, dto.ConfirmBankTransactionRequest{Split: split(0, 131, pays("inv_MOCK-ND-22", 8934)), CustomerID: lo.ToPtr("cust_ember")}, ierr.IsValidation},
-		"more than the invoice owes":           {ember.ID, dto.ConfirmBankTransactionRequest{Split: split(0, 0, pays("inv_MOCK-OD-33-1", 9065)), CustomerID: lo.ToPtr("cust_willow")}, ierr.IsVersionConflict},
+		"more than the invoice is for":         {ember.ID, dto.ConfirmBankTransactionRequest{Split: split(0, 0, pays("inv_MOCK-OD-33-1", 9065)), CustomerID: lo.ToPtr("cust_willow")}, ierr.IsValidation},
 		"credit with no customer":              {hooli.ID, dto.ConfirmBankTransactionRequest{Split: split(2000, 0)}, ierr.IsValidation},
 		"a purchased-credit invoice":           {ember.ID, dto.ConfirmBankTransactionRequest{Split: split(2030, 0, pays("inv_MOCK-OD-46-1", 7035)), CustomerID: lo.ToPtr("cust_maple")}, ierr.IsValidation},
 		"a customer that does not exist":       {hooli.ID, dto.ConfirmBankTransactionRequest{Split: split(0, 2000), CustomerID: lo.ToPtr("cust_missing")}, ierr.IsNotFound},
