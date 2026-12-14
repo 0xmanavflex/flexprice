@@ -1197,8 +1197,11 @@ func (s *PaymentMatchingSuite) TestRequestValidation() {
 	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
 	got := s.classifications(ctx)
 	first, second := got["EMBER FOODS"].ID, got["HOOLI INC"].ID
-	_, err = s.matching.MarkDuplicate(ctx, first, dto.MarkDuplicateRequest{DuplicateOfID: second})
+	marked, err := s.matching.MarkDuplicate(ctx, first, dto.MarkDuplicateRequest{DuplicateOfID: second})
 	s.Require().NoError(err)
+	s.Require().NotNil(marked.Ignore, "a duplicate says who set it aside and when, as an ignore does")
+	s.Empty(marked.Ignore.Reason)
+	s.NotNil(marked.Ignore.At)
 	_, err = s.matching.MarkDuplicate(ctx, second, dto.MarkDuplicateRequest{DuplicateOfID: first})
 	s.True(ierr.IsValidation(err), "two lines never duplicate each other: %v", err)
 }

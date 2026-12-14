@@ -197,7 +197,7 @@ func (s *paymentMatchingService) bankResponses(ctx context.Context, lines []*ban
 	var actorIDs []string
 	for _, line := range lines {
 		actorIDs = append(actorIDs, lo.FromPtr(line.ConfirmedBy))
-		if line.ReconciliationStatus == types.BankTransactionStatusIgnored {
+		if setAside(line) {
 			actorIDs = append(actorIDs, line.UpdatedBy)
 		}
 	}
@@ -224,10 +224,12 @@ func (s *paymentMatchingService) bankResponses(ctx context.Context, lines []*ban
 			DuplicateOf:     line.DuplicateOfID,
 			CreatedAt:       line.CreatedAt, UpdatedAt: line.UpdatedAt,
 		}
-		if line.ReconciliationStatus == types.BankTransactionStatusIgnored {
-			// An ignored line changes only when reopened, so its last update is the ignore (the audit log has every one).
+		if setAside(line) {
+			// An ignored or duplicate line changes only when reopened, so its last update is the one that set it aside (the
+			// audit log has every one). A duplicate carries no reason.
+			reason := lo.Ternary(line.ReconciliationStatus == types.BankTransactionStatusIgnored, lo.FromPtr(line.IgnoreReason), "")
 			resp.Ignore = &dto.BankTransactionIgnoreResponse{
-				Reason: lo.FromPtr(line.IgnoreReason), By: line.UpdatedBy, ByName: actors[line.UpdatedBy], At: lo.ToPtr(line.UpdatedAt),
+				Reason: reason, By: line.UpdatedBy, ByName: actors[line.UpdatedBy], At: lo.ToPtr(line.UpdatedAt),
 			}
 		}
 		for _, p := range paymentsByLine[line.ID] {
@@ -341,4 +343,9 @@ func (s *paymentMatchingService) customerNames(ctx context.Context, ids []string
 		result[c.ID] = c.Name
 	}
 	return result, nil
+}
+
+// setAside reports a line a person ignored or marked a duplicate.
+func setAside(line *bankline.BankTransaction) bool {
+	return line.ReconciliationStatus == types.BankTransactionStatusIgnored || line.ReconciliationStatus == types.BankTransactionStatusDuplicate
 }

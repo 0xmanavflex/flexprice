@@ -96,11 +96,12 @@ type BankTransactionSplitLineResponse struct {
 	Amount        decimal.Decimal `json:"amount" swaggertype:"string"`
 }
 
-// BankTransactionIgnoreResponse says who set a line aside and why.
+// BankTransactionIgnoreResponse says who set a line aside (ignored it, or marked it a duplicate) and when; the reason is
+// an ignore's, empty for a duplicate.
 type BankTransactionIgnoreResponse struct {
 	Reason string `json:"reason"`
 	By     string `json:"by,omitempty"`
-	// ByName names who ignored the line: the user's name, else email.
+	// ByName names who set the line aside: the user's name, else email.
 	ByName string     `json:"by_name,omitempty"`
 	At     *time.Time `json:"at,omitempty"`
 }
