@@ -1019,8 +1019,8 @@ func (s *PaymentMatchingSuite) TestBatchConfirmsExactSuggestionsAndSkipsWhatMove
 	s.Equal(1, again.Skipped)
 }
 
-// The list holds every bank line, and only bank lines: a payment that arrived without one is listed under payments.
-// The summary counts the lines per currency.
+// The grid holds every bank line, and only bank lines: a payment that arrived without one is not a row. The summary
+// counts the lines per currency, under the same filters as the page.
 func (s *PaymentMatchingSuite) TestTransactionsListAndSummary() {
 	ctx := s.GetContext()
 	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
@@ -1106,32 +1106,7 @@ func (s *PaymentMatchingSuite) TestTransactionsListAndSummary() {
 	s.Equal([]string{"inr", "usd"}, usd.Summary.AvailableCurrencies, "the picker lists every currency the other filters leave")
 	s.NotContains(usd.Summary.UnmatchedCash, "inr", "amounts stay under the currency filter")
 
-	imports, err := s.imports.ListImports(ctx, types.NewDefaultQueryFilter())
-	s.Require().NoError(err)
-	s.Equal(2, imports.Pagination.Total)
-	s.Require().Len(imports.Items, 2)
-	s.Equal("inr.csv", imports.Items[0].FileName, "newest import first")
-	s.Equal(inr.ContentSHA256, imports.Items[0].ContentSHA256)
-	s.Equal(1, imports.Items[0].Lines)
-	s.Equal(1, imports.Items[0].Pending)
-	s.Equal([]string{"inr"}, imports.Items[0].Currencies)
-	s.Equal("acme-sandbox-statement-nov-1.csv", imports.Items[1].FileName)
-	s.Equal(12, imports.Items[1].Lines)
-	s.Equal(11, imports.Items[1].Pending, "the confirmed line is not pending")
-	s.Equal([]string{"usd"}, imports.Items[1].Currencies)
-
-	page, err := s.imports.ListImports(ctx, &types.QueryFilter{Limit: lo.ToPtr(1), Offset: lo.ToPtr(1)})
-	s.Require().NoError(err)
-	s.Equal(2, page.Pagination.Total)
-	s.Require().Len(page.Items, 1)
-	s.Equal(imports.Items[1].ContentSHA256, page.Items[0].ContentSHA256)
-
-	other, err := s.imports.ListImports(context.WithValue(ctx, types.CtxTenantID, "tenant_other"), types.NewDefaultQueryFilter())
-	s.Require().NoError(err)
-	s.Empty(other.Items, "another tenant sees none of these files")
-	s.Zero(other.Pagination.Total)
-
-	nov := imports.Items[1].ContentSHA256
+	nov := lo.FromPtr(s.line(ctx, got["EMBER FOODS"].ID).FileSHA256)
 	byFile, err := s.matching.ListTransactions(ctx, &types.TransactionFilter{QueryFilter: types.NewNoLimitQueryFilter(), FileSHA256: []string{nov}, Include: types.TransactionListIncludeSummary})
 	s.Require().NoError(err)
 	s.Len(byFile.Items, 12, "the file's lines; not the inr file's")
@@ -1157,6 +1132,47 @@ func (s *PaymentMatchingSuite) TestTransactionsListAndSummary() {
 		s.Len(both.Items, 13, name)
 		s.Equal(13, both.Summary.Counts[types.PaymentViewAll], name)
 	}
+}
+
+// The import history lists each statement file newest first, with its line counts, within the caller's tenant.
+func (s *PaymentMatchingSuite) TestImportHistory() {
+	ctx := s.GetContext()
+	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
+	_, err := s.matching.Confirm(ctx, s.classifications(ctx)["EMBER FOODS"].ID, dto.ConfirmBankTransactionRequest{})
+	s.Require().NoError(err)
+	inr := s.importData(ctx, "inr.csv", []byte("Date,Narration,Credit,Currency\n2026-11-25,RTGS CR-GRANITE SYSTEMS INC-MOCK-ND-22,5000.00,INR\n"), dto.PaymentImportRequest{BankAccountLabel: "INR Bank"})
+
+	imports, err := s.imports.ListImports(ctx, types.NewDefaultQueryFilter())
+	s.Require().NoError(err)
+	s.Equal(2, imports.Pagination.Total)
+	s.Require().Len(imports.Items, 2)
+	s.Equal("inr.csv", imports.Items[0].FileName, "newest import first")
+	s.Equal(inr.ContentSHA256, imports.Items[0].ContentSHA256)
+	s.Equal(1, imports.Items[0].Lines)
+	s.Equal(1, imports.Items[0].Pending)
+	s.Equal([]string{"inr"}, imports.Items[0].Currencies)
+	s.Equal("acme-sandbox-statement-nov-1.csv", imports.Items[1].FileName)
+	s.Equal(12, imports.Items[1].Lines)
+	s.Equal(11, imports.Items[1].Pending, "the confirmed line is not pending")
+	s.Equal([]string{"usd"}, imports.Items[1].Currencies)
+
+	page, err := s.imports.ListImports(ctx, &types.QueryFilter{Limit: lo.ToPtr(1), Offset: lo.ToPtr(1)})
+	s.Require().NoError(err)
+	s.Equal(2, page.Pagination.Total)
+	s.Require().Len(page.Items, 1)
+	s.Equal(imports.Items[1].ContentSHA256, page.Items[0].ContentSHA256)
+
+	other, err := s.imports.ListImports(context.WithValue(ctx, types.CtxTenantID, "tenant_other"), types.NewDefaultQueryFilter())
+	s.Require().NoError(err)
+	s.Empty(other.Items, "another tenant sees none of these files")
+	s.Zero(other.Pagination.Total)
+}
+
+// An invoice's candidates are the lines naming it in its currency; a refund at its amount and purchased credit are not.
+func (s *PaymentMatchingSuite) TestInvoiceCandidates() {
+	ctx := s.GetContext()
+	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
+	s.importData(ctx, "inr.csv", []byte("Date,Narration,Credit,Currency\n2026-11-25,RTGS CR-GRANITE SYSTEMS INC-MOCK-ND-22,5000.00,INR\n"), dto.PaymentImportRequest{BankAccountLabel: "INR Bank"})
 
 	candidates, err := s.matching.InvoiceCandidates(ctx, "inv_MOCK-ND-22")
 	s.Require().NoError(err)
@@ -1178,11 +1194,6 @@ func (s *PaymentMatchingSuite) TestTransactionsListAndSummary() {
 	candidates, err = s.matching.InvoiceCandidates(ctx, "inv_MOCK-ND-22")
 	s.Require().NoError(err)
 	s.Empty(candidates.Items)
-
-	payments, err := service.NewPaymentService(s.serviceParams).ListPayments(ctx, &types.PaymentFilter{QueryFilter: types.NewNoLimitQueryFilter(), BankTransactionID: lo.ToPtr(got["EMBER FOODS"].ID)})
-	s.Require().NoError(err)
-	s.Require().Len(payments.Items, 1, "the payments list filters by bank transaction")
-	s.Equal(got["EMBER FOODS"].ID, lo.FromPtr(payments.Items[0].BankTransactionID))
 }
 
 func (s *PaymentMatchingSuite) TestRequestValidation() {

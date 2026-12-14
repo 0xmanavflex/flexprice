@@ -634,6 +634,10 @@ func (s *PaymentServiceSuite) TestCreatePayment_BankLinePayment() {
 			s.Equal("btxn_test", lo.FromPtr(resp.BankTransactionID))
 		})
 	}
+
+	listed, err := s.service.ListPayments(ctx, &types.PaymentFilter{QueryFilter: types.NewNoLimitQueryFilter(), BankTransactionID: lo.ToPtr("btxn_test")})
+	s.Require().NoError(err)
+	s.Len(listed.Items, 2, "the payments list filters by bank transaction")
 }
 
 // A bank line's keys are fresh per confirmation, so a key conflict is an error, never another payment to apply.
