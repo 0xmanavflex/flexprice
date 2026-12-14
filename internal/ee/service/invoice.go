@@ -2925,53 +2925,7 @@ func (s *invoiceService) ReconcilePaymentStatusAt(ctx context.Context, id string
 				Mark(ierr.ErrValidation)
 		}
 
-		paid := lo.ToPtr(lo.FromPtrOr(paidAt, clock.Now()))
-		inv.PaymentStatus = status
-
-		switch status {
-		case types.PaymentStatusPending:
-			if amount != nil {
-				inv.AmountPaid = inv.AmountPaid.Add(*amount)
-				inv.AmountRemaining = decimal.Max(inv.AmountDue.Sub(inv.AmountPaid), decimal.Zero)
-			}
-			// A partial payment that, with earlier ones, settles the invoice settles it, whatever status was reported.
-			if settled := InvoicePaymentStatus(inv.AmountDue, inv.AmountPaid); settled != types.PaymentStatusPending {
-				inv.PaymentStatus = settled
-				inv.PaidAt = paid
-			}
-		case types.PaymentStatusSucceeded:
-			if amount != nil {
-				inv.AmountPaid = inv.AmountPaid.Add(*amount)
-			} else {
-				inv.AmountPaid = inv.AmountDue
-			}
-
-			// Check if invoice is overpaid
-			if inv.AmountPaid.GreaterThan(inv.AmountDue) {
-				inv.PaymentStatus = types.PaymentStatusOverpaid
-				// For overpaid invoices, amount_remaining is always 0
-				inv.AmountRemaining = decimal.Zero
-			} else {
-				inv.AmountRemaining = inv.AmountDue.Sub(inv.AmountPaid)
-			}
-
-			inv.PaidAt = paid
-
-		case types.PaymentStatusOverpaid:
-			// Handle additional payments to an already overpaid invoice
-			if amount != nil {
-				inv.AmountPaid = inv.AmountPaid.Add(*amount)
-			}
-			// For overpaid invoices, amount_remaining is always 0
-			inv.AmountRemaining = decimal.Zero
-			// Status remains OVERPAID
-			if inv.PaidAt == nil {
-				inv.PaidAt = paid
-			}
-		case types.PaymentStatusFailed:
-			// Don't change amount_paid for failed payments
-			inv.PaidAt = nil
-		}
+		inv = s.reconciledInvoice(inv, status, amount, lo.FromPtrOr(paidAt, clock.Now()))
 
 		// Validate the final state
 		if err := inv.Validate(); err != nil {
@@ -3071,6 +3025,49 @@ func InvoicePaymentStatus(amountDue, amountPaid decimal.Decimal) types.PaymentSt
 // UnapplyPayment takes a payment's amount back off an invoice it paid: amount_paid drops, and amount_remaining,
 // payment_status and paid_at follow. Call it holding the invoice row lock, in the transaction that voids the payment.
 // What the payment triggered when the invoice became paid (a subscription activated, a provider marked paid) stays.
+// reconciledInvoice returns inv with a payment of amount reported as status applied, settling it at paidAt.
+func (s *invoiceService) reconciledInvoice(inv *invoice.Invoice, status types.PaymentStatus, amount *decimal.Decimal, paidAt time.Time) *invoice.Invoice {
+	b := invoice.NewInvoiceBuilder(inv).WithPaymentStatus(status)
+
+	switch status {
+	case types.PaymentStatusPending:
+		amountPaid := inv.AmountPaid
+		if amount != nil {
+			amountPaid = amountPaid.Add(*amount)
+			b.WithAmountPaid(amountPaid).WithAmountRemaining(decimal.Max(inv.AmountDue.Sub(amountPaid), decimal.Zero))
+		}
+		// A partial payment that, with earlier ones, settles the invoice settles it, whatever status was reported.
+		if settled := InvoicePaymentStatus(inv.AmountDue, amountPaid); settled != types.PaymentStatusPending {
+			b.WithPaymentStatus(settled).WithPaidAt(&paidAt)
+		}
+	case types.PaymentStatusSucceeded:
+		amountPaid := inv.AmountDue
+		if amount != nil {
+			amountPaid = inv.AmountPaid.Add(*amount)
+		}
+		b.WithAmountPaid(amountPaid).WithPaidAt(&paidAt)
+		if amountPaid.GreaterThan(inv.AmountDue) {
+			// For overpaid invoices, amount_remaining is always 0
+			b.WithPaymentStatus(types.PaymentStatusOverpaid).WithAmountRemaining(decimal.Zero)
+		} else {
+			b.WithAmountRemaining(inv.AmountDue.Sub(amountPaid))
+		}
+	case types.PaymentStatusOverpaid:
+		// Handle additional payments to an already overpaid invoice; the status stays OVERPAID
+		if amount != nil {
+			b.WithAmountPaid(inv.AmountPaid.Add(*amount))
+		}
+		b.WithAmountRemaining(decimal.Zero)
+		if inv.PaidAt == nil {
+			b.WithPaidAt(&paidAt)
+		}
+	case types.PaymentStatusFailed:
+		// Don't change amount_paid for failed payments
+		b.WithPaidAt(nil)
+	}
+	return b.Build()
+}
+
 func (s *invoiceService) UnapplyPayment(ctx context.Context, id string, amount decimal.Decimal) error {
 	inv, err := s.InvoiceRepo.Get(ctx, id)
 	if err != nil {
@@ -3090,12 +3087,16 @@ func (s *invoiceService) UnapplyPayment(ctx context.Context, id string, amount d
 			WithReportableDetails(map[string]any{"invoice_id": id}).
 			Mark(ierr.ErrVersionConflict)
 	}
-	inv.AmountPaid = decimal.Max(inv.AmountPaid.Sub(amount), decimal.Zero)
-	inv.AmountRemaining = decimal.Max(inv.AmountDue.Sub(inv.AmountPaid), decimal.Zero)
-	inv.PaymentStatus = InvoicePaymentStatus(inv.AmountDue, inv.AmountPaid)
-	if inv.PaymentStatus == types.PaymentStatusPending {
-		inv.PaidAt = nil
+	amountPaid := decimal.Max(inv.AmountPaid.Sub(amount), decimal.Zero)
+	status := InvoicePaymentStatus(inv.AmountDue, amountPaid)
+	b := invoice.NewInvoiceBuilder(inv).
+		WithAmountPaid(amountPaid).
+		WithAmountRemaining(decimal.Max(inv.AmountDue.Sub(amountPaid), decimal.Zero)).
+		WithPaymentStatus(status)
+	if status == types.PaymentStatusPending {
+		b.WithPaidAt(nil)
 	}
+	inv = b.Build()
 	if err := inv.Validate(); err != nil {
 		return err
 	}
