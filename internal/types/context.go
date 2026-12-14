@@ -323,11 +323,16 @@ func closePostCommitHooks(ctx context.Context) []func() {
 // statements on it, which desynchronizes the Postgres wire protocol
 // ("unexpected Parse response") and poisons the connection for whoever picks
 // it up next, so failures surface in unrelated requests.
+//
+// The transaction's store goes with it: its post-commit flush has run, so anything queued there would be lost.
 func WithoutDBTransaction(ctx context.Context) context.Context {
-	if ctx.Value(CtxDBTransaction) == nil {
-		return ctx
+	if ctx.Value(CtxDBTransaction) != nil {
+		ctx = context.WithValue(ctx, CtxDBTransaction, nil)
 	}
-	return context.WithValue(ctx, CtxDBTransaction, nil)
+	if ctx.Value(CtxTxStore) != nil {
+		ctx = context.WithValue(ctx, CtxTxStore, nil)
+	}
+	return ctx
 }
 
 type actorInfo struct {
