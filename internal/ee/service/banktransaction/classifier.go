@@ -347,7 +347,16 @@ func (c *paymentClassifier) matchInvoices(in classifierInput, decision customerD
 	if amount.GreaterThan(total) {
 		return c.result(types.MatchClassificationOverpayment, rule, customerID, oldest, amount, "more than everything this customer owes", reason)
 	}
-	return c.result(types.MatchClassificationPartialPayment, rule, customerID, oldest[:1], amount, "less than the oldest open invoice of this customer", reason)
+	if amount.LessThanOrEqual(oldest[0].AmountRemaining) {
+		return c.result(types.MatchClassificationPartialPayment, rule, customerID, oldest[:1], amount, "less than the oldest open invoice of this customer", reason)
+	}
+	// More than the oldest invoice owes: pay invoices oldest first, so no credit is kept while an invoice is open.
+	covered, taken := decimal.Zero, 0
+	for taken < len(oldest) && covered.LessThan(amount) {
+		covered = covered.Add(oldest[taken].AmountRemaining)
+		taken++
+	}
+	return c.result(types.MatchClassificationPartialPayment, rule, customerID, oldest[:taken], amount, "less than this customer owes; oldest invoices first", reason)
 }
 
 // byReference matches the customer's invoice numbers written in the narration, or read by the AI, ignoring
@@ -359,12 +368,14 @@ func (c *paymentClassifier) byReference(in classifierInput, decision customerDec
 	}
 	customerID := decision.customerID
 
+	written := c.referenceTokens(strings.TrimSpace(lo.FromPtr(in.line.Narration)))
 	var referenced, referencedPaid []*invoice.Invoice
 	weak := false
 	for _, inv := range open {
 		if strength := c.mentions(inv, narration); strength != referenceNone {
 			referenced = append(referenced, inv)
-			weak = weak || strength == referenceDigitsOnly
+			// Only digits, or only what the AI read, suggests the invoice; it never makes the match exact.
+			weak = weak || strength == referenceDigitsOnly || c.mentions(inv, written) == referenceNone
 		}
 	}
 	for _, inv := range paid {
@@ -388,6 +399,15 @@ func (c *paymentClassifier) byReference(in classifierInput, decision customerDec
 		}
 	}
 
+	for _, inv := range referenced {
+		if earlier := in.claimed[inv.ID]; earlier != "" && earlier != in.line.ID {
+			return classifierResult{classification: types.MatchClassificationDoublePayment, rule: types.MatchRuleReference, customerID: customerID,
+				candidates: c.result("", "", customerID, c.oldestFirst(referenced), amount, "an earlier payment already pays an invoice named here").candidates}, true
+		}
+	}
+	// The narration also names a paid invoice: whether this pays the open one or repeats the paid one is a person's call.
+	weak = weak || len(referencedPaid) > 0
+
 	if len(referenced) > 1 {
 		total := decimal.Zero
 		for _, inv := range referenced {
@@ -395,7 +415,7 @@ func (c *paymentClassifier) byReference(in classifierInput, decision customerDec
 		}
 		switch {
 		case total.Equal(amount) && weak:
-			result := c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, c.oldestFirst(referenced), amount, "invoice numbers matched only by their digits", "the invoices add up to the payment")
+			result := c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, c.oldestFirst(referenced), amount, c.weakReason(referencedPaid), "the invoices add up to the payment")
 			result.weakReference = true
 			return result, true
 		case total.Equal(amount):
@@ -405,13 +425,9 @@ func (c *paymentClassifier) byReference(in classifierInput, decision customerDec
 	}
 
 	inv := referenced[0]
-	if earlier := in.claimed[inv.ID]; earlier != "" && earlier != in.line.ID {
-		return classifierResult{classification: types.MatchClassificationDoublePayment, rule: types.MatchRuleReference, customerID: customerID,
-			candidates: c.result("", "", customerID, referenced, amount, "an earlier payment already pays this invoice").candidates}, true
-	}
 	switch {
 	case amount.Equal(inv.AmountRemaining) && weak:
-		result := c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, referenced, amount, "invoice number matched only by its digits", "exact amount")
+		result := c.result(types.MatchClassificationLikelyMatch, types.MatchRuleReference, customerID, referenced, amount, c.weakReason(referencedPaid), "exact amount")
 		result.weakReference = true
 		return result, true
 	case amount.Equal(inv.AmountRemaining):
@@ -421,6 +437,13 @@ func (c *paymentClassifier) byReference(in classifierInput, decision customerDec
 	default:
 		return c.result(types.MatchClassificationOverpayment, types.MatchRuleReference, customerID, referenced, amount, "invoice number in the narration", "more than the amount due"), true
 	}
+}
+
+func (c *paymentClassifier) weakReason(referencedPaid []*invoice.Invoice) string {
+	if len(referencedPaid) > 0 {
+		return "the narration also names an invoice already paid"
+	}
+	return "invoice numbers matched only by their digits, or read only by the AI"
 }
 
 // capExactness turns an exact or multi-invoice match into a likely one unless the customer came from a person
@@ -505,11 +528,15 @@ func (c *paymentClassifier) mentions(inv *invoice.Invoice, narration []string) r
 	}
 
 	// Prefix dropped: "CH-37-2" still names "MOCK-CH-37-2"; a digits-only rest must be long enough to be specific.
+	// Dropping a number ("2025" of "2025-AB-5678") leaves only a weak match: "2026-AB-5678" names another invoice.
 	for k := 1; k < len(number); k++ {
 		rest := number[k:]
 		hasLetters := c.digitCount(rest) < len(strings.Join(rest, ""))
 		specific := lo.Ternary(hasLetters, len(strings.Join(rest, "")) >= classifierMinReference && c.digitCount(rest) > 0, c.digitCount(rest) >= classifierMinReference)
 		if specific && c.containsRun(narration, rest) {
+			if c.digitCount(number[:k]) > 0 {
+				return referenceDigitsOnly
+			}
 			return c.strength(rest)
 		}
 	}
