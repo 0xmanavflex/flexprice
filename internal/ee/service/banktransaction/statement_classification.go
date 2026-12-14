@@ -194,5 +194,6 @@ func (s *paymentMatchingService) processingFiles(ctx context.Context) ([]string,
 }
 
 func (s *paymentMatchingService) RematchCustomers(ctx context.Context, customerIDs []string) error {
-	return s.classify(ctx, classifyScope{customerIDs: customerIDs, autoApply: true})
+	// A line its import has not classified yet is left to the import, which asks the AI first.
+	return s.classify(ctx, classifyScope{customerIDs: customerIDs, autoApply: true, classifiedOnly: true})
 }

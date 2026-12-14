@@ -877,6 +877,19 @@ func (s *PaymentMatchingSuite) TestSuppressedCustomerIsNeverSuggested() {
 	_, err := s.matching.Confirm(ctx, first.Rows[0].BankTransactionID, dto.ConfirmBankTransactionRequest{CustomerID: lo.ToPtr("cust_willow"), Split: split(100, 0)})
 	s.Require().NoError(err, "confirming teaches the account alias")
 
+	// Before the suppression a person chose Willow on one line, and the AI named Willow on another.
+	earlier := s.importData(ctx, "s0.csv", []byte("Date,Narration,Txn ID,Credit,Currency\n2026-11-21,NEFT CR CHOSEN,TXN-S-1,50.00,USD\n2026-11-22,NEFT CR GUESSED,TXN-S-2,60.00,USD\n"),
+		dto.PaymentImportRequest{BankAccountLabel: "Payer Bank"})
+	chosen, guessed := earlier.Rows[0].BankTransactionID, earlier.Rows[1].BankTransactionID
+	_, err = s.matching.UpdateBankTransaction(ctx, chosen, dto.UpdateBankTransactionRequest{CustomerID: lo.ToPtr("cust_willow")})
+	s.Require().NoError(err)
+	stored := s.line(ctx, guessed)
+	evidence := *stored.Evidence()
+	evidence.AI = &types.AIMatchEvidence{CustomerID: "cust_willow", Confidence: 90, Reason: "named in the narration"}
+	evidence.AIStatus = types.AIStatusOK
+	stored.MatchEvidence = &evidence
+	s.Require().NoError(s.GetStores().BankTransactionRepo.SaveSuggestion(ctx, stored))
+
 	willow, err := s.GetStores().CustomerRepo.Get(ctx, "cust_willow")
 	s.Require().NoError(err)
 	willow.Status = types.StatusSuppressed
@@ -886,9 +899,18 @@ func (s *PaymentMatchingSuite) TestSuppressedCustomerIsNeverSuggested() {
 		"2026-11-25,NEFT CR 9911,WM STUDIOS,50100999888,100.00,USD\n" +
 		"2026-11-26,NEFT CR MOCK-OD-33-1,,,6579.00,USD\n"
 	done := s.importData(ctx, "s2.csv", []byte(csv), dto.PaymentImportRequest{BankAccountLabel: "Payer Bank"})
+	s.Require().NoError(s.matching.(*paymentMatchingService).classify(ctx, classifyScope{}), "a later run over every pending line")
+	ids := []string{chosen, guessed}
 	for _, row := range done.Rows {
-		line := s.line(ctx, row.BankTransactionID)
-		s.NotEqual("cust_willow", lo.FromPtr(line.SuggestedCustomerID), row.BankTransactionID)
+		ids = append(ids, row.BankTransactionID)
+	}
+	s.Equal("cust_willow", lo.FromPtr(s.line(ctx, chosen).CustomerID), "the person's choice stays saved")
+	for _, id := range ids {
+		line := s.line(ctx, id)
+		s.NotEqual("cust_willow", lo.FromPtr(line.SuggestedCustomerID), id)
+		if ai := line.Evidence().AI; ai != nil {
+			s.NotEqual("cust_willow", ai.CustomerID, "a stored AI answer drops the suppressed customer")
+		}
 		for _, signal := range line.Evidence().CustomerSignals {
 			s.NotEqual("cust_willow", signal.CustomerID, "no signal names the suppressed customer")
 		}
@@ -1190,6 +1212,14 @@ func (s *PaymentMatchingSuite) TestRematchAfterAnInvoiceChangeIsScopedToItsCusto
 	s.Require().NoError(s.matching.RematchCustomers(ctx, []string{"cust_ember"}))
 
 	s.True(s.line(ctx, got["EMBER FOODS"].ID).ClassifiedAt.After(*ember), "the customer's lines are classified again")
+
+	// A line its import has not classified yet is left to the import, which asks the AI first.
+	waiting := s.line(ctx, got["EMBER FOODS"].ID)
+	reset, err := s.GetStores().BankTransactionRepo.ResetSuggestion(ctx, waiting, lo.FromPtr(waiting.ClassificationVersion))
+	s.Require().NoError(err)
+	s.Require().True(reset)
+	s.Require().NoError(s.matching.RematchCustomers(ctx, []string{"cust_ember"}))
+	s.Nil(s.line(ctx, waiting.ID).Classification, "the rematch leaves the unclassified line to its import")
 	line := s.line(ctx, got["HOOLI INC"].ID)
 	s.Equal(*hooli, *line.ClassifiedAt, "lines of other customers are left alone")
 	s.Equal(types.MatchClassificationUnknownCustomer, *line.Classification)
@@ -1201,9 +1231,31 @@ func (s *PaymentMatchingSuite) TestRematchAfterAnInvoiceChangeIsScopedToItsCusto
 		ID: "cust_juniper_twin", ExternalID: "ext_cust_juniper_twin", Name: "Juniper Energy Pvt Ltd", BaseModel: types.GetDefaultBaseModel(ctx),
 	}))
 	matching := s.matching.(*paymentMatchingService)
-	err := matching.classify(ctx, classifyScope{customerIDs: []string{"cust_juniper"}})
+	err = matching.classify(ctx, classifyScope{customerIDs: []string{"cust_juniper"}})
 	s.Require().NoError(err)
-	s.Equal(*juniper.ClassifiedAt, *s.line(ctx, juniper.ID).ClassifiedAt, "no fresh suggestion for Juniper from a name two customers share")
+	again := s.line(ctx, juniper.ID)
+	s.NotEqual("cust_juniper", lo.FromPtr(again.SuggestedCustomerID), "the old Juniper suggestion is withdrawn, not left to confirm")
+	s.Nil(again.SuggestedSplit, "nor its split")
+	s.Nil(again.CustomerID, "no person's choice is made for them")
+}
+
+// A customer-scoped run cannot see the other customers' invoices a narration names: such a line is matched against
+// the whole environment, so naming two customers' invoices stays unclear instead of an exact match for one of them.
+func (s *PaymentMatchingSuite) TestScopedRunSeesInvoicesOfOtherCustomersTheNarrationNames() {
+	ctx := s.GetContext()
+	ember := s.invoice(ctx, "inv_MOCK-ND-45")
+	maple := s.invoice(ctx, "inv_MOCK-OD-46-1")
+	s.Require().NotEqual(ember.CustomerID, maple.CustomerID)
+	csv := fmt.Sprintf("Date,Narration,Txn ID,Credit,Currency\n2026-11-20,NEFT CR %s %s,TXN-TWO-1,%s,USD\n",
+		lo.FromPtr(ember.InvoiceNumber), lo.FromPtr(maple.InvoiceNumber), ember.AmountRemaining.StringFixed(2))
+	done := s.importData(ctx, "two.csv", []byte(csv), dto.PaymentImportRequest{BankAccountLabel: "Payer Bank"})
+	line := s.line(ctx, done.Rows[0].BankTransactionID)
+	s.Require().NotEqual(types.MatchClassificationExactMatch, lo.FromPtr(line.Classification), "an unscoped run sees both customers")
+
+	s.Require().NoError(s.matching.RematchCustomers(ctx, []string{ember.CustomerID}))
+	line = s.line(ctx, done.Rows[0].BankTransactionID)
+	s.NotEqual(types.MatchClassificationExactMatch, lo.FromPtr(line.Classification), "the scoped rematch does not pay one customer's invoice")
+	s.Empty(s.payments(ctx), "nothing is auto-applied")
 }
 
 func (s *PaymentMatchingSuite) TestPreviewNeverFailsOnColumnsItCannotMap() {

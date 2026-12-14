@@ -77,6 +77,11 @@ const (
 	// resolverLookupChunk is how many ids or name prefixes one customer query binds.
 	resolverLookupChunk = 5000
 	resolverMinPrefix   = 2
+	// classifyReferenceLookups bounds the invoice-number lookups a customer-scoped run makes for numbered narration
+	// tokens of at least classifyReferenceMinLength characters, each reading at most classifyReferenceMatches invoices.
+	classifyReferenceLookups   = 100
+	classifyReferenceMinLength = 4
+	classifyReferenceMatches   = 20
 	// batch results
 	batchConfirmed        = "confirmed"
 	batchAlreadyConfirmed = "already_confirmed"

@@ -31,6 +31,8 @@ type classifyScope struct {
 	displaced map[string]*types.DisplacedBy
 	// autoApply confirms the lines just classified whose match is certain, when the environment turned it on.
 	autoApply bool
+	// classifiedOnly leaves lines with no classification yet to their import, which identifies them first.
+	classifiedOnly bool
 }
 
 // classify matches the PENDING lines and stores a suggestion for each line in scope: first whose money it is, then
@@ -61,15 +63,31 @@ func (s *paymentMatchingService) classify(ctx context.Context, scope classifySco
 		}
 	}
 
-	var classified []string
+	// A customer-scoped run sees only those customers' invoices. A line naming another customer's invoice, or one this
+	// run would take from its customer, is matched again against the whole environment's invoices instead.
+	foreign, err := s.linesNamingOtherCustomers(ctx, open, wantedCustomers)
+	if err != nil {
+		return err
+	}
+	var classified, unscoped []string
 	for _, line := range open {
 		answer := run.answer(line.ID)
 		result := s.classifier.classify(s.classifierInput(run, line, answer))
-		if len(wantedCustomers) > 0 && !wantedCustomers[result.customerID] {
-			continue
+		if len(wantedCustomers) > 0 {
+			wanted := wantedCustomers[result.customerID]
+			wasWanted := wantedCustomers[lo.FromPtr(line.SuggestedCustomerID)] || scope.displaced[line.ID] != nil
+			if (wanted && foreign[line.ID]) || (!wanted && wasWanted) {
+				if inScope(line) && !(scope.classifiedOnly && line.Classification == nil) {
+					unscoped = append(unscoped, line.ID)
+				}
+				continue
+			}
+			if !wanted {
+				continue
+			}
 		}
 		s.claim(run.claimed, line, result)
-		if !inScope(line) {
+		if !inScope(line) || (scope.classifiedOnly && line.Classification == nil) {
 			continue
 		}
 		evidence := s.evidence(run, line, result, answer)
@@ -86,7 +104,66 @@ func (s *paymentMatchingService) classify(ctx context.Context, scope classifySco
 		classified = append(classified, line.ID)
 	}
 	s.autoApplyIf(ctx, scope, classified)
-	return nil
+	if len(unscoped) == 0 {
+		return nil
+	}
+	return s.classify(ctx, classifyScope{lineIDs: unscoped, displaced: scope.displaced, autoApply: scope.autoApply, classifiedOnly: scope.classifiedOnly})
+}
+
+// linesNamingOtherCustomers are the lines whose narration names an invoice of a customer outside a scoped run, found
+// environment-wide by the narration's numbered words, at most classifyReferenceLookups lookups per run; a line whose
+// words were not all looked up counts as naming one. An unscoped run needs none.
+func (s *paymentMatchingService) linesNamingOtherCustomers(ctx context.Context, lines []*bankline.BankTransaction, wanted map[string]bool) (map[string]bool, error) {
+	foreign := map[string]bool{}
+	if len(wanted) == 0 {
+		return foreign, nil
+	}
+	tokensByLine := map[string][]string{}
+	lookupsByLine := map[string][]string{}
+	var lookups []string
+	for _, line := range lines {
+		narration := strings.ToUpper(lo.FromPtr(line.Narration))
+		tokensByLine[line.ID] = s.classifier.referenceTokens(narration)
+		// Whole numbered words ("INV-2026-0042") and long numbers find an invoice; a short number alone matches too many.
+		for _, word := range strings.Fields(narration) {
+			word = strings.Trim(word, ".,;:()[]#")
+			if !strings.ContainsAny(word, "0123456789") {
+				continue
+			}
+			if len(word) >= classifyReferenceMinLength || (strings.ContainsAny(word, "-/") && len(word) >= 3) {
+				lookupsByLine[line.ID] = append(lookupsByLine[line.ID], word)
+			}
+		}
+		lookups = append(lookups, lookupsByLine[line.ID]...)
+	}
+	lookups = lo.Uniq(lookups)
+	looked := map[string]bool{}
+	var named []*invoice.Invoice
+	for _, token := range lookups[:min(len(lookups), classifyReferenceLookups)] {
+		filter := &types.InvoiceFilter{QueryFilter: types.NewDefaultQueryFilter(), InvoiceNumberContains: token, SkipLineItems: true}
+		filter.InvoiceStatus = []types.InvoiceStatus{types.InvoiceStatusFinalized}
+		filter.Limit = lo.ToPtr(classifyReferenceMatches)
+		found, err := s.InvoiceRepo.List(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		named = append(named, found...)
+		looked[token] = true
+	}
+
+	for _, line := range lines {
+		for _, word := range lookupsByLine[line.ID] {
+			if !looked[word] {
+				foreign[line.ID] = true
+			}
+		}
+		for _, inv := range named {
+			if !wanted[inv.CustomerID] && s.classifier.mentions(inv, tokensByLine[line.ID]) != referenceNone {
+				foreign[line.ID] = true
+			}
+		}
+	}
+	return foreign, nil
 }
 
 // autoApplyIf confirms the qualifying lines when the run auto-applies.
@@ -149,9 +226,20 @@ func (r *classifyRun) answer(lineID string) aiAnswer {
 		return answer
 	}
 	if line := r.lines[lineID]; line != nil && line.MatchEvidence != nil {
-		return aiAnswer{evidence: line.MatchEvidence.AI, status: line.MatchEvidence.AIStatus}
+		return aiAnswer{evidence: r.readableAnswer(line.MatchEvidence.AI), status: line.MatchEvidence.AIStatus}
 	}
 	return aiAnswer{}
+}
+
+// readableAnswer is a stored AI answer without its customer when that customer can no longer be read (suppressed or
+// deleted since); the invoice references it read stay.
+func (r *classifyRun) readableAnswer(ai *types.AIMatchEvidence) *types.AIMatchEvidence {
+	if ai == nil || ai.CustomerID == "" || r.resolver.readable(ai.CustomerID) {
+		return ai
+	}
+	kept := *ai
+	kept.CustomerID, kept.Confidence, kept.Reason, kept.MatchedOn = "", 0, "", nil
+	return &kept
 }
 
 func (r *classifyRun) setAnswer(lineID string, answer aiAnswer) {
@@ -499,6 +587,14 @@ func (s *paymentMatchingService) newCustomerResolver(ctx context.Context, lines 
 	for _, found := range r.aliases {
 		customerIDs = append(customerIDs, lo.Values(found)...)
 	}
+	// The customers a person chose and the AI named earlier are read too, so one suppressed since is never suggested.
+	for _, line := range lines {
+		customerIDs = append(customerIDs, lo.FromPtr(line.CustomerID))
+		if ai := line.Evidence().AI; ai != nil {
+			customerIDs = append(customerIDs, ai.CustomerID)
+		}
+	}
+	customerIDs = lo.Compact(customerIDs)
 	customerIDs = lo.Uniq(customerIDs)
 	var readable []*customer.Customer
 	// Chunked: one IN per query stays far below Postgres's 65,535 bind parameters.
@@ -625,6 +721,10 @@ func (r *customerResolver) addName(c *customer.Customer) {
 func (r *customerResolver) signals(line *bankline.BankTransaction) []customerSignal {
 	var signals []customerSignal
 	if line.CustomerID != nil && *line.CustomerID != "" {
+		if !r.readable(*line.CustomerID) {
+			// The person's customer can no longer be read: no customer is suggested in its place; the person chooses again.
+			return nil
+		}
 		signals = append(signals, customerSignal{source: customerSourcePayment, customerID: *line.CustomerID, detail: "chosen by a person"})
 	}
 	name := customerdirectory.NormalizeName(lo.FromPtr(line.PayerName))
