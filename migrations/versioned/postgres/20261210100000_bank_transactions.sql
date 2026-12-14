@@ -1,5 +1,25 @@
 -- migrate:up
--- Bank statement lines staged until a person confirms them, and the link from a payment back to the line that wrote it.
+-- Payer details (an account number or a name) that name a customer, learned from confirmed bank lines.
+CREATE TABLE IF NOT EXISTS "customer_aliases" (
+  "id" varchar(50) NOT NULL,
+  "tenant_id" varchar(50) NOT NULL,
+  "status" varchar(20) NOT NULL DEFAULT 'published',
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" varchar NULL,
+  "updated_by" varchar NULL,
+  "environment_id" varchar(50) NULL DEFAULT '',
+  "customer_id" varchar(50) NOT NULL,
+  "kind" varchar(20) NOT NULL,
+  "value_normalized" varchar(255) NOT NULL,
+  "source_type" varchar(20) NULL,
+  "source_id" varchar(50) NULL,
+  CONSTRAINT "customer_aliases_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_customer_alias_tenant_env_kind_value" ON "customer_aliases" ("tenant_id", "environment_id", "kind", "value_normalized") WHERE ((status)::text = 'published'::text);
+
+-- Bank statement lines staged until a person confirms them (source: how each line reached flexprice), and the link from a
+-- payment back to the line that wrote it.
 CREATE TABLE IF NOT EXISTS "bank_transactions" (
   "id" varchar(50) NOT NULL,
   "tenant_id" varchar(50) NOT NULL,
@@ -32,6 +52,7 @@ CREATE TABLE IF NOT EXISTS "bank_transactions" (
   "split" jsonb NULL,
   "confirmed_by" varchar(50) NULL,
   "confirmed_at" timestamptz NULL,
+  "source" varchar(30) NOT NULL DEFAULT 'statement_upload',
   CONSTRAINT "bank_transactions_pkey" PRIMARY KEY ("id")
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_bank_transaction_tenant_env_fingerprint" ON "bank_transactions" ("tenant_id", "environment_id", "fingerprint") WHERE (status = 'published');
@@ -46,3 +67,4 @@ ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "bank_transaction_id" varchar(50
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE "payments" DROP COLUMN IF EXISTS "bank_transaction_id";
 DROP TABLE IF EXISTS "bank_transactions";
+DROP TABLE IF EXISTS "customer_aliases";
