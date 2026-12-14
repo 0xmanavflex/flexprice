@@ -271,8 +271,8 @@ func (s *PaymentMatchingSuite) TestConfirmRespectsTheCheckoutGate() {
 	s.Equal(types.BankTransactionStatusPending, s.line(ctx, ember.ID).ReconciliationStatus)
 }
 
-// The invoice a bank line settles is paid on the line's value date.
-func (s *PaymentMatchingSuite) TestConfirmDatesTheInvoicePaymentByValueDate() {
+// The invoice a bank line settles is paid on the line's value date; its payment succeeds when it is recorded.
+func (s *PaymentMatchingSuite) TestConfirmDatesTheInvoiceByValueDateAndThePaymentWhenRecorded() {
 	ctx := s.GetContext()
 	s.importStatement(ctx, "acme-sandbox-statement-nov-1.csv")
 	ember := s.classifications(ctx)["EMBER FOODS"]
@@ -285,7 +285,7 @@ func (s *PaymentMatchingSuite) TestConfirmDatesTheInvoicePaymentByValueDate() {
 	s.True(want.Equal(*inv.PaidAt), "paid_at %s", inv.PaidAt)
 	s.True(want.Equal(s.line(ctx, ember.ID).ValueDate))
 	paid := s.payments(ctx)[0]
-	s.True(want.Equal(lo.FromPtr(paid.SucceededAt)), "succeeded_at %s", paid.SucceededAt)
+	s.True(paid.CreatedAt.Equal(lo.FromPtr(paid.SucceededAt)), "the payment succeeds when recorded, not on the value date: %s", paid.SucceededAt)
 	s.Equal("2026-11-20", inv.PaidAt.In(time.FixedZone("PST", -8*3600)).Format("2006-01-02"), "the same date in a US timezone")
 }
 

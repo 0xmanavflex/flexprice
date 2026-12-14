@@ -31,10 +31,10 @@ type CreatePaymentRequest struct {
 	GatewayOptions         *PaymentGatewayOptions `json:"gateway_options,omitempty"`
 	// PaymentTrigger marks a payment Flexprice created itself; only internal callers can set it.
 	PaymentTrigger string `json:"-"`
-	// BankTransactionID marks a payment a confirmed bank line writes: OFFLINE, recorded SUCCEEDED at SucceededAt (the
-	// line's value date), never processed, and the only kind that may pay into a WALLET. Only bank-line confirm sets it.
-	BankTransactionID *string    `json:"-"`
-	SucceededAt       *time.Time `json:"-"`
+	// BankTransactionID marks a payment a confirmed bank line writes: OFFLINE, recorded SUCCEEDED when it is created
+	// (the line keeps the day the money arrived), never processed, and the only kind that may pay into a WALLET. Only
+	// bank-line confirm sets it.
+	BankTransactionID *string `json:"-"`
 }
 
 // PaymentGatewayOptions holds typed, per-gateway payment options. Adding
@@ -436,22 +436,22 @@ func (r *CreatePaymentRequest) ToPayment(ctx context.Context) (*payment.Payment,
 		if err := r.validateBankLinePayment(); err != nil {
 			return nil, err
 		}
-		// The money is already in the bank: the payment is recorded settled, on the day it arrived.
+		// The money is already in the bank: the payment is recorded settled as it is created.
 		p.BankTransactionID = r.BankTransactionID
 		p.PaymentStatus = types.PaymentStatusSucceeded
-		p.SucceededAt = r.SucceededAt
+		p.SucceededAt = lo.ToPtr(p.CreatedAt)
 	}
 
 	return p, nil
 }
 
-// validateBankLinePayment checks a bank-line payment is a recorded offline payment with the day the money arrived.
+// validateBankLinePayment checks a bank-line payment is a recorded offline payment.
 func (r *CreatePaymentRequest) validateBankLinePayment() error {
-	if r.PaymentMethodType == types.PaymentMethodTypeOffline && !r.ProcessPayment && r.SucceededAt != nil {
+	if r.PaymentMethodType == types.PaymentMethodTypeOffline && !r.ProcessPayment {
 		return nil
 	}
-	return ierr.NewError("a bank-line payment is a recorded offline payment with its value date").
-		WithHint("Record a bank-line payment as OFFLINE, unprocessed, with the date the money arrived").
+	return ierr.NewError("a bank-line payment is a recorded offline payment").
+		WithHint("Record a bank-line payment as OFFLINE and unprocessed").
 		WithReportableDetails(map[string]interface{}{
 			"payment_method_type": r.PaymentMethodType,
 			"process_payment":     r.ProcessPayment,

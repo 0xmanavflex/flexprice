@@ -250,7 +250,7 @@ func (s *paymentMatchingService) payWallet(ctx context.Context, line *bankline.B
 	return p.ID, nil
 }
 
-// linePayment is the request for a SUCCEEDED offline payment a confirmed line writes, dated the line's value date.
+// linePayment is the request for a SUCCEEDED offline payment a confirmed line writes, succeeded as it is created.
 func (s *paymentMatchingService) linePayment(line *bankline.BankTransaction, destination types.PaymentDestinationType, destinationID string, amount decimal.Decimal, key string) *dto.CreatePaymentRequest {
 	return &dto.CreatePaymentRequest{
 		IdempotencyKey:    linePaymentKey(line.ID, key),
@@ -260,7 +260,6 @@ func (s *paymentMatchingService) linePayment(line *bankline.BankTransaction, des
 		Amount:            amount,
 		Currency:          line.Currency,
 		BankTransactionID: lo.ToPtr(line.ID),
-		SucceededAt:       lo.ToPtr(line.ValueDate),
 	}
 }
 

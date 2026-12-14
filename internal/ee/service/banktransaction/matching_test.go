@@ -467,7 +467,7 @@ func (s *PaymentMatchingSuite) TestConfirmWritesPaymentsInvoicesAndCredit() {
 		stored := lo.Filter(s.payments(ctx), func(p *payment.Payment, _ int) bool { return lo.FromPtr(p.BankTransactionID) == iris.ID })
 		s.Len(stored, 2)
 		s.Equal(types.PaymentMethodTypeOffline, stored[0].PaymentMethodType)
-		s.Equal("2026-11-21", stored[0].SucceededAt.Format("2006-01-02"), "dated the line's value date")
+		s.Equal(stored[0].CreatedAt, lo.FromPtr(stored[0].SucceededAt), "succeeded when the confirmation recorded it, not on the value date")
 
 		again, err := s.matching.Confirm(ctx, iris.ID, dto.ConfirmBankTransactionRequest{})
 		s.Require().NoError(err, "confirming a confirmed line is a safe retry")

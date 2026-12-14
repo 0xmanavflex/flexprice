@@ -590,7 +590,6 @@ func (s *PaymentServiceSuite) TestCreatePayment_BankLinePayment() {
 	ctx := types.SetEnvironmentID(s.GetContext(), "test-env-id")
 	w := &wallet.Wallet{ID: "wallet_bank_line", CustomerID: s.testData.customer.ID, Currency: "usd", WalletStatus: types.WalletStatusActive, BaseModel: types.GetDefaultBaseModel(ctx)}
 	s.Require().NoError(s.GetStores().WalletRepo.CreateWallet(ctx, w))
-	valueDate := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
 
 	bankLine := func(destination types.PaymentDestinationType, destinationID, currency string) *dto.CreatePaymentRequest {
 		return &dto.CreatePaymentRequest{
@@ -601,7 +600,6 @@ func (s *PaymentServiceSuite) TestCreatePayment_BankLinePayment() {
 			Amount:            decimal.NewFromInt(40),
 			Currency:          currency,
 			BankTransactionID: lo.ToPtr("btxn_test"),
-			SucceededAt:       lo.ToPtr(valueDate),
 		}
 	}
 	tests := []struct {
@@ -622,11 +620,6 @@ func (s *PaymentServiceSuite) TestCreatePayment_BankLinePayment() {
 			req.ProcessPayment = true
 			return req
 		}(), ierr.IsValidation},
-		{"a bank-line payment without its value date is refused", func() *dto.CreatePaymentRequest {
-			req := bankLine(types.PaymentDestinationTypeWallet, w.ID, "usd")
-			req.SucceededAt = nil
-			return req
-		}(), ierr.IsValidation},
 	}
 	for _, tt := range tests {
 		s.Run(tt.name, func() {
@@ -637,7 +630,7 @@ func (s *PaymentServiceSuite) TestCreatePayment_BankLinePayment() {
 			}
 			s.Require().NoError(err)
 			s.Equal(types.PaymentStatusSucceeded, resp.PaymentStatus)
-			s.Equal(valueDate, lo.FromPtr(resp.SucceededAt))
+			s.Equal(resp.CreatedAt, lo.FromPtr(resp.SucceededAt), "succeeded when recorded, not on the day the money arrived")
 			s.Equal("btxn_test", lo.FromPtr(resp.BankTransactionID))
 		})
 	}
@@ -655,7 +648,6 @@ func (s *PaymentServiceSuite) TestCreatePayment_BankLineKeyConflictIsAnError() {
 			Amount:            decimal.NewFromInt(40),
 			Currency:          "usd",
 			BankTransactionID: lo.ToPtr("btxn_test"),
-			SucceededAt:       lo.ToPtr(time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)),
 		}
 	}
 	_, err := s.service.CreatePayment(ctx, req())
