@@ -5807,87 +5807,6 @@
                 }
             }
         },
-        "/customer-aliases": {
-            "get": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Lists the active customer aliases (payer accounts and names) and the customer each resolves to, with where each was learned.",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "Customers"
-                ],
-                "summary": "List customer aliases",
-                "operationId": "listCustomerAliases",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Only this customer's aliases",
-                        "name": "customer_id",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Page size",
-                        "name": "limit",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Offset",
-                        "name": "offset",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/ListCustomerAliasesResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/customer-aliases/{id}": {
-            "delete": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Stops an alias from resolving to its customer.",
-                "tags": [
-                    "Customers"
-                ],
-                "summary": "Turn off a customer alias",
-                "operationId": "deleteCustomerAlias",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Customer alias ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/errors.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/customers": {
             "put": {
                 "security": [
@@ -6001,6 +5920,87 @@
                     }
                 },
                 "x-scope": "write"
+            }
+        },
+        "/customers/aliases": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Lists the active customer aliases (payer accounts and names) and the customer each resolves to, with where each was learned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Customers"
+                ],
+                "summary": "List customer aliases",
+                "operationId": "listCustomerAliases",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Only this customer's aliases",
+                        "name": "customer_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ListCustomerAliasesResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/customers/aliases/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Stops an alias from resolving to its customer.",
+                "tags": [
+                    "Customers"
+                ],
+                "summary": "Turn off a customer alias",
+                "operationId": "deleteCustomerAlias",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Customer alias ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/errors.ErrorResponse"
+                        }
+                    }
+                }
             }
         },
         "/customers/deletion-requests": {

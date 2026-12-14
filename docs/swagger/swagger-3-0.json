@@ -6287,101 +6287,6 @@
         ]
       }
     },
-    "/customer-aliases": {
-      "get": {
-        "tags": [
-          "Customers"
-        ],
-        "summary": "List customer aliases",
-        "description": "Lists the active customer aliases (payer accounts and names) and the customer each resolves to, with where each was learned.",
-        "operationId": "listCustomerAliases",
-        "parameters": [
-          {
-            "name": "customer_id",
-            "in": "query",
-            "description": "Only this customer's aliases",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Page size",
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "description": "Offset",
-            "schema": {
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListCustomerAliasesResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
-    "/customer-aliases/{id}": {
-      "delete": {
-        "tags": [
-          "Customers"
-        ],
-        "summary": "Turn off a customer alias",
-        "description": "Stops an alias from resolving to its customer.",
-        "operationId": "deleteCustomerAlias",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Customer alias ID",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content",
-            "content": {}
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "*/*": {
-                "schema": {
-                  "$ref": "#/components/schemas/errors.ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
     "/customers": {
       "put": {
         "tags": [
@@ -6515,6 +6420,101 @@
         ],
         "x-scope": "write",
         "x-codegen-request-body-name": "customer"
+      }
+    },
+    "/customers/aliases": {
+      "get": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "List customer aliases",
+        "description": "Lists the active customer aliases (payer accounts and names) and the customer each resolves to, with where each was learned.",
+        "operationId": "listCustomerAliases",
+        "parameters": [
+          {
+            "name": "customer_id",
+            "in": "query",
+            "description": "Only this customer's aliases",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Offset",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListCustomerAliasesResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/customers/aliases/{id}": {
+      "delete": {
+        "tags": [
+          "Customers"
+        ],
+        "summary": "Turn off a customer alias",
+        "description": "Stops an alias from resolving to its customer.",
+        "operationId": "deleteCustomerAlias",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Customer alias ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content",
+            "content": {}
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/errors.ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ]
       }
     },
     "/customers/deletion-requests": {

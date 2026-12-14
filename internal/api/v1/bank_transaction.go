@@ -16,15 +16,15 @@ import (
 	"github.com/samber/lo"
 )
 
-// PaymentMatchingHandler serves the transactions surface: bank statement imports, the staged bank lines with their
+// BankTransactionHandler serves the transactions surface: bank statement imports, the staged bank lines with their
 // match suggestions, the actions that confirm, undo or ignore them, and the payments no bank line wrote.
-type PaymentMatchingHandler struct {
+type BankTransactionHandler struct {
 	matching banktransaction.PaymentMatchingService
 	imports  banktransaction.PaymentImportService
 }
 
-func NewPaymentMatchingHandler(matching banktransaction.PaymentMatchingService, imports banktransaction.PaymentImportService) *PaymentMatchingHandler {
-	return &PaymentMatchingHandler{matching: matching, imports: imports}
+func NewBankTransactionHandler(matching banktransaction.PaymentMatchingService, imports banktransaction.PaymentImportService) *BankTransactionHandler {
+	return &BankTransactionHandler{matching: matching, imports: imports}
 }
 
 // @Summary List transactions
@@ -37,7 +37,7 @@ func NewPaymentMatchingHandler(matching banktransaction.PaymentMatchingService, 
 // @Success 200 {object} dto.ListTransactionsResponse
 // @Failure 400 {object} ierr.ErrorResponse
 // @Router /transactions [get]
-func (h *PaymentMatchingHandler) ListTransactions(c *gin.Context) {
+func (h *BankTransactionHandler) ListTransactions(c *gin.Context) {
 	var filter types.TransactionFilter
 	if err := c.ShouldBindQuery(&filter); err != nil {
 		c.Error(ierr.WithError(err).WithHint("Invalid filter parameters").Mark(ierr.ErrValidation))
@@ -67,7 +67,7 @@ func (h *PaymentMatchingHandler) ListTransactions(c *gin.Context) {
 // @Success 200 {object} dto.BankTransactionResponse
 // @Failure 404 {object} ierr.ErrorResponse
 // @Router /bank-transactions/{id} [get]
-func (h *PaymentMatchingHandler) GetBankTransaction(c *gin.Context) {
+func (h *BankTransactionHandler) GetBankTransaction(c *gin.Context) {
 	resp, err := h.matching.GetBankTransaction(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		c.Error(err)
@@ -89,7 +89,7 @@ func (h *PaymentMatchingHandler) GetBankTransaction(c *gin.Context) {
 // @Failure 400 {object} ierr.ErrorResponse
 // @Failure 409 {object} ierr.ErrorResponse
 // @Router /bank-transactions/{id} [put]
-func (h *PaymentMatchingHandler) UpdateBankTransaction(c *gin.Context) {
+func (h *BankTransactionHandler) UpdateBankTransaction(c *gin.Context) {
 	var req dto.UpdateBankTransactionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(ierr.WithError(err).WithHint("Invalid request body").Mark(ierr.ErrValidation))
@@ -116,7 +116,7 @@ func (h *PaymentMatchingHandler) UpdateBankTransaction(c *gin.Context) {
 // @Failure 400 {object} ierr.ErrorResponse
 // @Failure 409 {object} ierr.ErrorResponse
 // @Router /bank-transactions/{id}/confirm [post]
-func (h *PaymentMatchingHandler) ConfirmBankTransaction(c *gin.Context) {
+func (h *BankTransactionHandler) ConfirmBankTransaction(c *gin.Context) {
 	var req dto.ConfirmBankTransactionRequest
 	if err := bindOptionalJSON(c, &req); err != nil {
 		c.Error(err)
@@ -141,7 +141,7 @@ func (h *PaymentMatchingHandler) ConfirmBankTransaction(c *gin.Context) {
 // @Success 200 {object} dto.ConfirmBatchResponse
 // @Failure 400 {object} ierr.ErrorResponse
 // @Router /bank-transactions/confirm-batch [post]
-func (h *PaymentMatchingHandler) ConfirmBatch(c *gin.Context) {
+func (h *BankTransactionHandler) ConfirmBatch(c *gin.Context) {
 	var req dto.ConfirmBatchRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(ierr.WithError(err).WithHint("Invalid request body").Mark(ierr.ErrValidation))
@@ -168,7 +168,7 @@ func (h *PaymentMatchingHandler) ConfirmBatch(c *gin.Context) {
 // @Failure 400 {object} ierr.ErrorResponse
 // @Failure 409 {object} ierr.ErrorResponse
 // @Router /bank-transactions/{id}/reopen [post]
-func (h *PaymentMatchingHandler) ReopenBankTransaction(c *gin.Context) {
+func (h *BankTransactionHandler) ReopenBankTransaction(c *gin.Context) {
 	var req dto.BankTransactionReasonRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(ierr.WithError(err).WithHint("Invalid request body").Mark(ierr.ErrValidation))
@@ -195,7 +195,7 @@ func (h *PaymentMatchingHandler) ReopenBankTransaction(c *gin.Context) {
 // @Failure 400 {object} ierr.ErrorResponse
 // @Failure 409 {object} ierr.ErrorResponse
 // @Router /bank-transactions/{id}/ignore [post]
-func (h *PaymentMatchingHandler) IgnoreBankTransaction(c *gin.Context) {
+func (h *BankTransactionHandler) IgnoreBankTransaction(c *gin.Context) {
 	var req dto.BankTransactionReasonRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(ierr.WithError(err).WithHint("Invalid request body").Mark(ierr.ErrValidation))
@@ -222,7 +222,7 @@ func (h *PaymentMatchingHandler) IgnoreBankTransaction(c *gin.Context) {
 // @Failure 400 {object} ierr.ErrorResponse
 // @Failure 409 {object} ierr.ErrorResponse
 // @Router /bank-transactions/{id}/duplicate [post]
-func (h *PaymentMatchingHandler) MarkBankTransactionDuplicate(c *gin.Context) {
+func (h *BankTransactionHandler) MarkBankTransactionDuplicate(c *gin.Context) {
 	var req dto.MarkDuplicateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.Error(ierr.WithError(err).WithHint("Invalid request body").Mark(ierr.ErrValidation))
@@ -246,7 +246,7 @@ func (h *PaymentMatchingHandler) MarkBankTransactionDuplicate(c *gin.Context) {
 // @Success 200 {object} dto.InvoicePaymentCandidatesResponse
 // @Failure 404 {object} ierr.ErrorResponse
 // @Router /invoices/{id}/payment-candidates [get]
-func (h *PaymentMatchingHandler) InvoiceCandidates(c *gin.Context) {
+func (h *BankTransactionHandler) InvoiceCandidates(c *gin.Context) {
 	resp, err := h.matching.InvoiceCandidates(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		c.Error(err)
@@ -275,7 +275,7 @@ func (h *PaymentMatchingHandler) InvoiceCandidates(c *gin.Context) {
 // @Failure 400 {object} ierr.ErrorResponse
 // @x-scope "read"
 // @Router /bank-transactions/imports/preview [post]
-func (h *PaymentMatchingHandler) PreviewImport(c *gin.Context) {
+func (h *BankTransactionHandler) PreviewImport(c *gin.Context) {
 	upload, err := paymentImportUpload(c)
 	if err != nil {
 		c.Error(err)
@@ -309,7 +309,7 @@ func (h *PaymentMatchingHandler) PreviewImport(c *gin.Context) {
 // @Failure 400 {object} ierr.ErrorResponse
 // @Failure 409 {object} ierr.ErrorResponse
 // @Router /bank-transactions/imports/commit [post]
-func (h *PaymentMatchingHandler) CommitImport(c *gin.Context) {
+func (h *BankTransactionHandler) CommitImport(c *gin.Context) {
 	upload, err := paymentImportUpload(c)
 	if err != nil {
 		c.Error(err)
@@ -335,7 +335,7 @@ func (h *PaymentMatchingHandler) CommitImport(c *gin.Context) {
 // @Success 200 {object} dto.ListPaymentImportsResponse
 // @Failure 400 {object} ierr.ErrorResponse
 // @Router /bank-transactions/imports [get]
-func (h *PaymentMatchingHandler) ListImports(c *gin.Context) {
+func (h *BankTransactionHandler) ListImports(c *gin.Context) {
 	filter := types.NewDefaultQueryFilter()
 	if err := c.ShouldBindQuery(filter); err != nil {
 		c.Error(ierr.WithError(err).WithHint("Invalid filter parameters").Mark(ierr.ErrValidation))
@@ -359,7 +359,7 @@ func (h *PaymentMatchingHandler) ListImports(c *gin.Context) {
 // @Success 200 {object} dto.PaymentImportProgressResponse
 // @Failure 404 {object} ierr.ErrorResponse
 // @Router /bank-transactions/imports/{content_sha256}/progress [get]
-func (h *PaymentMatchingHandler) GetImportProgress(c *gin.Context) {
+func (h *BankTransactionHandler) GetImportProgress(c *gin.Context) {
 	resp, err := h.imports.Progress(c.Request.Context(), c.Param("content_sha256"))
 	if err != nil {
 		c.Error(err)
@@ -378,7 +378,7 @@ func (h *PaymentMatchingHandler) GetImportProgress(c *gin.Context) {
 // @Success 202 {object} dto.PaymentImportProgressResponse
 // @Failure 404 {object} ierr.ErrorResponse
 // @Router /bank-transactions/imports/{content_sha256}/classify [post]
-func (h *PaymentMatchingHandler) ResumeImportClassification(c *gin.Context) {
+func (h *BankTransactionHandler) ResumeImportClassification(c *gin.Context) {
 	resp, err := h.imports.Resume(c.Request.Context(), c.Param("content_sha256"))
 	if err != nil {
 		c.Error(err)
@@ -438,52 +438,6 @@ func paymentImportUpload(c *gin.Context) (banktransaction.PaymentImportUpload, e
 		}
 	}
 	return banktransaction.PaymentImportUpload{FileName: header.Filename, Data: data, Request: req}, nil
-}
-
-// @Summary List customer aliases
-// @ID listCustomerAliases
-// @Description Lists the active customer aliases (payer accounts and names) and the customer each resolves to, with where each was learned.
-// @Tags Customers
-// @Produce json
-// @Security ApiKeyAuth
-// @Param customer_id query string false "Only this customer's aliases"
-// @Param limit query int false "Page size"
-// @Param offset query int false "Offset"
-// @Success 200 {object} dto.ListCustomerAliasesResponse
-// @Router /customer-aliases [get]
-func (h *PaymentMatchingHandler) ListCustomerAliases(c *gin.Context) {
-	var filter types.QueryFilter
-	if err := c.ShouldBindQuery(&filter); err != nil {
-		c.Error(ierr.WithError(err).WithHint("Invalid filter parameters").Mark(ierr.ErrValidation))
-		return
-	}
-	if err := filter.Validate(); err != nil {
-		c.Error(err)
-		return
-	}
-	resp, err := h.matching.ListCustomerAliases(c.Request.Context(), c.Query("customer_id"), &filter)
-	if err != nil {
-		c.Error(err)
-		return
-	}
-	c.JSON(http.StatusOK, resp)
-}
-
-// @Summary Turn off a customer alias
-// @ID deleteCustomerAlias
-// @Description Stops an alias from resolving to its customer.
-// @Tags Customers
-// @Security ApiKeyAuth
-// @Param id path string true "Customer alias ID"
-// @Success 204
-// @Failure 404 {object} ierr.ErrorResponse
-// @Router /customer-aliases/{id} [delete]
-func (h *PaymentMatchingHandler) DeleteCustomerAlias(c *gin.Context) {
-	if err := h.matching.DeleteCustomerAlias(c.Request.Context(), c.Param("id")); err != nil {
-		c.Error(err)
-		return
-	}
-	c.Status(http.StatusNoContent)
 }
 
 // maxOptionalJSONBodyBytes caps a confirm or classify body; the largest, a split over many invoices, is a few KB.

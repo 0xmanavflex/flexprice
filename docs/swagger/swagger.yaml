@@ -25127,58 +25127,6 @@ paths:
       summary: Void credit note
       tags:
       - Credit Notes
-  /customer-aliases:
-    get:
-      description: Lists the active customer aliases (payer accounts and names) and
-        the customer each resolves to, with where each was learned.
-      operationId: listCustomerAliases
-      parameters:
-      - description: Only this customer's aliases
-        in: query
-        name: customer_id
-        type: string
-      - description: Page size
-        in: query
-        name: limit
-        type: integer
-      - description: Offset
-        in: query
-        name: offset
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/ListCustomerAliasesResponse'
-      security:
-      - ApiKeyAuth: []
-      summary: List customer aliases
-      tags:
-      - Customers
-  /customer-aliases/{id}:
-    delete:
-      description: Stops an alias from resolving to its customer.
-      operationId: deleteCustomerAlias
-      parameters:
-      - description: Customer alias ID
-        in: path
-        name: id
-        required: true
-        type: string
-      responses:
-        "204":
-          description: No Content
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/errors.ErrorResponse'
-      security:
-      - ApiKeyAuth: []
-      summary: Turn off a customer alias
-      tags:
-      - Customers
   /customers:
     post:
       consumes:
@@ -25674,6 +25622,58 @@ paths:
       summary: Get wallets by customer ID
       tags:
       - Wallets
+  /customers/aliases:
+    get:
+      description: Lists the active customer aliases (payer accounts and names) and
+        the customer each resolves to, with where each was learned.
+      operationId: listCustomerAliases
+      parameters:
+      - description: Only this customer's aliases
+        in: query
+        name: customer_id
+        type: string
+      - description: Page size
+        in: query
+        name: limit
+        type: integer
+      - description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ListCustomerAliasesResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: List customer aliases
+      tags:
+      - Customers
+  /customers/aliases/{id}:
+    delete:
+      description: Stops an alias from resolving to its customer.
+      operationId: deleteCustomerAlias
+      parameters:
+      - description: Customer alias ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/errors.ErrorResponse'
+      security:
+      - ApiKeyAuth: []
+      summary: Turn off a customer alias
+      tags:
+      - Customers
   /customers/deletion-requests:
     get:
       description: Use when reviewing deletion requests across customers, including
