@@ -4478,3 +4478,28 @@ func (s *InvoiceServiceSuite) TestGetInvoice_LinkedWalletTransactions() {
 	s.NoError(err)
 	s.Empty(got.LinkedWalletTransactions)
 }
+
+// A provider can still report PENDING for the payment that completes an invoice: the amounts decide it is paid.
+func (s *InvoiceServiceSuite) TestReconcilePendingPaymentThatSettlesTheInvoice() {
+	ctx := s.GetContext()
+	inv := &invoice.Invoice{
+		ID:              types.GenerateUUIDWithPrefix(types.UUID_PREFIX_INVOICE),
+		CustomerID:      s.testData.customer.ID,
+		InvoiceType:     types.InvoiceTypeOneOff,
+		InvoiceStatus:   types.InvoiceStatusFinalized,
+		PaymentStatus:   types.PaymentStatusPending,
+		Currency:        "usd",
+		AmountDue:       decimal.NewFromInt(100),
+		AmountPaid:      decimal.NewFromInt(60),
+		AmountRemaining: decimal.NewFromInt(40),
+		BaseModel:       types.GetDefaultBaseModel(ctx),
+	}
+	s.Require().NoError(s.GetStores().InvoiceRepo.Create(ctx, inv))
+
+	s.Require().NoError(s.service.ReconcilePaymentStatus(ctx, inv.ID, types.PaymentStatusPending, lo.ToPtr(decimal.NewFromInt(40))))
+	got, err := s.GetStores().InvoiceRepo.Get(ctx, inv.ID)
+	s.Require().NoError(err)
+	s.Equal(types.PaymentStatusSucceeded, got.PaymentStatus)
+	s.True(got.AmountRemaining.IsZero())
+	s.NotNil(got.PaidAt)
+}

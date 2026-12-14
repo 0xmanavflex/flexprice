@@ -2932,7 +2932,12 @@ func (s *invoiceService) ReconcilePaymentStatusAt(ctx context.Context, id string
 		case types.PaymentStatusPending:
 			if amount != nil {
 				inv.AmountPaid = inv.AmountPaid.Add(*amount)
-				inv.AmountRemaining = inv.AmountDue.Sub(inv.AmountPaid)
+				inv.AmountRemaining = decimal.Max(inv.AmountDue.Sub(inv.AmountPaid), decimal.Zero)
+			}
+			// A partial payment that, with earlier ones, settles the invoice settles it, whatever status was reported.
+			if settled := InvoicePaymentStatus(inv.AmountDue, inv.AmountPaid); settled != types.PaymentStatusPending {
+				inv.PaymentStatus = settled
+				inv.PaidAt = paid
 			}
 		case types.PaymentStatusSucceeded:
 			if amount != nil {
@@ -2973,13 +2978,13 @@ func (s *invoiceService) ReconcilePaymentStatusAt(ctx context.Context, id string
 			return err
 		}
 
-		ctx = withInvoicePaid(txCtx, id, inv.PaymentStatus)
+		txCtx = withInvoicePaid(txCtx, id, inv.PaymentStatus)
 		if err := s.InvoiceRepo.Update(txCtx, inv); err != nil {
 			return err
 		}
 
 		// Inside a caller's transaction (a confirmed bank line), what the payment triggers waits for the commit.
-		after := func() { s.afterPaymentStatus(types.WithoutDBTransaction(txCtx), inv, status) }
+		after := func() { s.afterPaymentStatus(types.WithoutDBTransaction(txCtx), inv, inv.PaymentStatus) }
 		if !types.RegisterPostCommit(txCtx, after) {
 			after()
 		}
@@ -3028,11 +3033,10 @@ func (s *invoiceService) afterPaymentStatus(ctx context.Context, inv *invoice.In
 	// This is the reconciliation path used by checkout and every payment gateway integration,
 	// separate from ProcessPayment's own invoice-update logic which dispatches independently.
 	// Read again first: a bank line's confirmation can be undone between its commit and this hook.
-	if (status == types.PaymentStatusSucceeded || status == types.PaymentStatusOverpaid) && s.stillPaid(ctx, inv.ID) {
+	settled := (status == types.PaymentStatusSucceeded || status == types.PaymentStatusOverpaid) && s.stillPaid(ctx, inv.ID)
+	if settled {
 		paymentProcessorService := NewPaymentProcessorService(s.ServiceParams)
 		paymentProcessorService.DispatchMarkPaid(ctx, inv.ID)
-	}
-	if inv.AmountRemaining.IsZero() {
 		NewPaymentService(s.ServiceParams).VoidOpenPaymentLinks(ctx, inv.ID, linkVoidReasonInvoicePaid)
 	}
 
