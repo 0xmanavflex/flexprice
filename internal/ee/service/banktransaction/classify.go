@@ -79,14 +79,21 @@ func (s *paymentMatchingService) classify(ctx context.Context, scope classifySco
 			evidence.Reasons = suggested.reasons
 		}
 		if err := s.saveSuggestion(ctx, line, suggested, evidence, run.now); err != nil {
+			// The lines already saved are auto-applied as if the run had finished; a retry skips them as matched.
+			s.autoApplyIf(ctx, scope, classified)
 			return err
 		}
 		classified = append(classified, line.ID)
 	}
-	if scope.autoApply {
-		s.autoApply(ctx, classified)
-	}
+	s.autoApplyIf(ctx, scope, classified)
 	return nil
+}
+
+// autoApplyIf confirms the qualifying lines when the run auto-applies.
+func (s *paymentMatchingService) autoApplyIf(ctx context.Context, scope classifyScope, lineIDs []string) {
+	if scope.autoApply {
+		s.autoApply(ctx, lineIDs)
+	}
 }
 
 // newClassifyRun reads what a run over the PENDING lines shares: the invoices (only those customers' when listed) and
@@ -287,6 +294,10 @@ func (s *paymentMatchingService) evidence(run *classifyRun, line *bankline.BankT
 // a DOUBLE_PAYMENT naming the line that paid them. A displacement found earlier is kept while that still holds.
 func (s *paymentMatchingService) displacedResult(run *classifyRun, line *bankline.BankTransaction, result classifierResult, displaced *types.DisplacedBy) (classifierResult, *types.DisplacedBy) {
 	found := lo.CoalesceOrEmpty(displaced, line.Evidence().DisplacedBy)
+	if displaced == nil && found != nil && run.lines[found.BankTransactionID] != nil {
+		// The line that paid the invoices was undone: it no longer displaces this one.
+		found = nil
+	}
 	if found == nil || len(result.candidates) > 0 || result.customerID == "" {
 		return result, nil
 	}
@@ -357,9 +368,10 @@ func (s *paymentMatchingService) duplicates(open []*bankline.BankTransaction) ma
 	firstByKey := map[string]string{}
 	result := map[string]string{}
 	for _, line := range open {
+		// The bank's own transaction key tells two equal payments apart.
 		key := strings.Join([]string{
 			line.Currency, line.Amount.String(), line.ValueDate.Format("2006-01-02"),
-			strings.ToUpper(strings.TrimSpace(lo.FromPtr(line.Narration))),
+			strings.ToUpper(strings.TrimSpace(lo.FromPtr(line.Narration))), lo.FromPtr(line.TransactionKey),
 		}, "|")
 		if first, ok := firstByKey[key]; ok {
 			result[line.ID] = first

@@ -539,3 +539,31 @@ func TestIsExactSuggestion(t *testing.T) {
 	require.False(t, s.isExactSuggestion(line(&types.BankTransactionSplit{WrittenOffAmount: decimal.NewFromInt(100)}), ""), "a person's write-off")
 	require.False(t, s.isExactSuggestion(line(nil), "inr"), "another currency")
 }
+
+// A displacement read from a line's evidence holds only while the line that paid the invoices stays confirmed.
+func TestDisplacedResultDropsAnUndoneDisplacement(t *testing.T) {
+	displaced := &types.DisplacedBy{BankTransactionID: "btxn_payer", InvoiceIDs: []string{"inv_1"}}
+	line := &bankline.BankTransaction{ID: "btxn_line", MatchEvidence: &types.MatchEvidence{DisplacedBy: displaced}}
+	result := classifierResult{classification: types.MatchClassificationLikelyMatch, customerID: "cust_1"}
+	s := &paymentMatchingService{}
+
+	got, by := s.displacedResult(&classifyRun{lines: map[string]*bankline.BankTransaction{}}, line, result, nil)
+	require.Equal(t, types.MatchClassificationDoublePayment, got.classification, "the payer is still confirmed")
+	require.NotNil(t, by)
+
+	pendingAgain := &classifyRun{lines: map[string]*bankline.BankTransaction{"btxn_payer": {ID: "btxn_payer"}}}
+	got, by = s.displacedResult(pendingAgain, line, result, nil)
+	require.Equal(t, types.MatchClassificationLikelyMatch, got.classification, "the payer was undone")
+	require.Nil(t, by)
+}
+
+// Two pending lines are duplicates when everything the bank printed matches, its transaction key included.
+func TestDuplicatesKeepTheBanksTransactionKey(t *testing.T) {
+	line := func(id, key string) *bankline.BankTransaction {
+		return &bankline.BankTransaction{ID: id, Currency: "usd", Amount: decimal.NewFromInt(500), ValueDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
+			Narration: lo.ToPtr("NEFT CR ACME"), TransactionKey: lo.EmptyableToPtr(key)}
+	}
+	s := &paymentMatchingService{}
+	require.Equal(t, map[string]string{"b": "a"}, s.duplicates([]*bankline.BankTransaction{line("a", ""), line("b", "")}))
+	require.Empty(t, s.duplicates([]*bankline.BankTransaction{line("a", "TXN-1"), line("b", "TXN-2")}), "two payments the bank keyed apart")
+}
