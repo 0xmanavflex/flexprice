@@ -1129,8 +1129,10 @@ func (p *statementParser) payerFromNarration(narration string) string {
 	if p.invoiceReferences != nil {
 		narration = p.invoiceReferences.ReplaceAllString(narration, " | ")
 	}
+	narration = p.keepHyphenatedWords(strings.ToUpper(narration))
 	segments := strings.FieldsFunc(narration, func(r rune) bool { return r == '-' || r == '/' || r == '|' || r == ':' })
 	for _, segment := range segments {
+		segment = strings.ReplaceAll(segment, string(wordHyphen), "-")
 		var words []string
 		for _, word := range strings.Fields(strings.ToUpper(segment)) {
 			if strings.ContainsAny(word, "0123456789@.") || narrationStopWords[word] {
@@ -1146,6 +1148,58 @@ func (p *statementParser) payerFromNarration(narration string) string {
 		}
 	}
 	return ""
+}
+
+// wordHyphen stands in for a hyphen inside a word while a narration is cut into segments at its separators.
+const wordHyphen = '\u2011'
+
+// keepHyphenatedWords marks the hyphens that join two words of one name ("QA-UI ANCILE") so they do not cut the
+// narration there. A hyphen stays a separator next to a rail word ("CR-HDFC…") or a stop word ("FOODS-INV"), and in
+// a run with a digit in it, which is a reference ("FOODS-MOCK-ND-44").
+func (p *statementParser) keepHyphenatedWords(narration string) string {
+	runes := []rune(narration)
+	for i := 1; i < len(runes)-1; i++ {
+		if runes[i] != '-' || !unicode.IsLetter(runes[i-1]) || !unicode.IsLetter(runes[i+1]) {
+			continue
+		}
+		if strings.IndexFunc(p.tokenAround(runes, i), unicode.IsDigit) >= 0 {
+			continue
+		}
+		before, after := p.letterRunBefore(runes, i), p.letterRunAfter(runes, i)
+		if narrationRailWords[before] || narrationStopWords[before] || narrationRailWords[after] || narrationStopWords[after] {
+			continue
+		}
+		runes[i] = wordHyphen
+	}
+	return string(runes)
+}
+
+// tokenAround is the text between the spaces on either side of runes[at].
+func (p *statementParser) tokenAround(runes []rune, at int) string {
+	start, end := at, at
+	for start > 0 && !unicode.IsSpace(runes[start-1]) {
+		start--
+	}
+	for end < len(runes) && !unicode.IsSpace(runes[end]) {
+		end++
+	}
+	return string(runes[start:end])
+}
+
+func (p *statementParser) letterRunBefore(runes []rune, at int) string {
+	start := at
+	for start > 0 && unicode.IsLetter(runes[start-1]) {
+		start--
+	}
+	return string(runes[start:at])
+}
+
+func (p *statementParser) letterRunAfter(runes []rune, at int) string {
+	end := at + 1
+	for end < len(runes) && unicode.IsLetter(runes[end]) {
+		end++
+	}
+	return string(runes[at+1 : end])
 }
 
 // isName reports text with at least one letter; digits and marks alone ("0000450943", "***") never name a payer.

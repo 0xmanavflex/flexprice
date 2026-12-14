@@ -330,6 +330,8 @@ func TestStatementParser_PayerNeedsLetters(t *testing.T) {
 		{name: "masked numbers are not an account", narration: "#261125", payer: "514834******0199", wantAccount: ""},
 		{name: "a name with digits is still a name", narration: "#261125", payer: "3M India Ltd", wantPayer: "3M India Ltd"},
 		{name: "a narration segment of marks is skipped", narration: "*** ***/WIRE IN HOOLI INC", wantPayer: "HOOLI INC", wantGuessed: true},
+		{name: "a hyphenated name stays whole", narration: "NEFT CR QA-UI ANCILE SYSTEMS", wantPayer: "QA-UI ANCILE SYSTEMS", wantGuessed: true},
+		{name: "a hyphen before a stop word still ends the name", narration: "NEFT CR-HDFC0001234-EMBER FOODS-INV 45", wantPayer: "EMBER FOODS", wantGuessed: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
