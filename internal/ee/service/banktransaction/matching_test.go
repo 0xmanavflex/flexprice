@@ -822,6 +822,21 @@ func (s *PaymentMatchingSuite) TestAliasesAreLearnedOnConfirmAndForgottenOnUndo(
 	s.Empty(aliases.Items)
 }
 
+// When more customers share the payer's first word than the lookup reads, a namesake may be among those not read: the
+// payer's name alone names no one.
+func (s *PaymentMatchingSuite) TestPayerNameIsNotTrustedPastTheNamesakeCap() {
+	ctx := s.GetContext()
+	for i := 0; i <= resolverPayerNamesakes; i++ {
+		s.Require().NoError(s.GetStores().CustomerRepo.Create(ctx, &customer.Customer{ID: fmt.Sprintf("cust_zephyr_%04d", i),
+			ExternalID: fmt.Sprintf("ext_zephyr_%04d", i), Name: fmt.Sprintf("Zephyr Unit %04d", i), BaseModel: types.GetDefaultBaseModel(ctx)}))
+	}
+	done := s.importData(ctx, "zephyr.csv", []byte("Date,Narration,Payer,Txn ID,Credit,Currency\n2026-11-20,NEFT CR,ZEPHYR UNIT 0007,TXN-Z-1,500.00,USD\n"),
+		dto.PaymentImportRequest{BankAccountLabel: "Payer Bank"})
+	line := s.line(ctx, done.Rows[0].BankTransactionID)
+	s.Empty(lo.FromPtr(line.SuggestedCustomerID))
+	s.Equal(types.MatchClassificationUnknownCustomer, lo.FromPtr(line.Classification))
+}
+
 // A payer naming a customer is recognised even when that customer has no invoice a line could pay.
 func (s *PaymentMatchingSuite) TestPayerNamingACustomerWithoutOpenInvoices() {
 	ctx := s.GetContext()

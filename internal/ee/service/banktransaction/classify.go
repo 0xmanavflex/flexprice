@@ -467,6 +467,9 @@ type customerResolver struct {
 	aliases   map[types.CustomerAliasKind]map[string]string
 	byName    map[string]string
 	ambiguous map[string]bool
+	// unreadPrefixes are payer first words whose namesakes were not all read (the lookup cap was reached): a name
+	// starting with one may belong to a customer not read, so it never names a customer alone.
+	unreadPrefixes map[string]bool
 	// names are the readable customers' names, for the evidence; a suppressed customer is never among them.
 	names map[string]string
 }
@@ -476,7 +479,7 @@ type customerResolver struct {
 // repository lets us read (a suppressed one is not). A narrowed run also reads the environment's customers sharing the
 // invoices' customers' names, so a name two customers share stays ambiguous there too.
 func (s *paymentMatchingService) newCustomerResolver(ctx context.Context, lines []*bankline.BankTransaction, invoices []*invoice.Invoice, narrowed bool) (*customerResolver, error) {
-	r := &customerResolver{service: s, aliases: map[types.CustomerAliasKind]map[string]string{}, byName: map[string]string{}, ambiguous: map[string]bool{}, names: map[string]string{}}
+	r := &customerResolver{service: s, aliases: map[types.CustomerAliasKind]map[string]string{}, byName: map[string]string{}, ambiguous: map[string]bool{}, unreadPrefixes: map[string]bool{}, names: map[string]string{}}
 
 	values := map[types.CustomerAliasKind][]string{}
 	for _, line := range lines {
@@ -545,11 +548,13 @@ func (r *customerResolver) addPayerNamesakes(ctx context.Context, lines []*bankl
 	read := 0
 	for _, chunk := range lo.Chunk(lo.Uniq(prefixes), resolverLookupChunk) {
 		if read >= resolverPayerNamesakes {
-			break
+			r.markUnread(chunk)
+			continue
 		}
+		limit := resolverPayerNamesakes - read
 		filter := types.NewCustomerFilter()
 		filter.NamePrefixes = chunk
-		filter.Limit = lo.ToPtr(resolverPayerNamesakes - read)
+		filter.Limit = lo.ToPtr(limit)
 		customers, err := r.service.CustomerRepo.List(ctx, filter)
 		if err != nil {
 			return err
@@ -557,9 +562,19 @@ func (r *customerResolver) addPayerNamesakes(ctx context.Context, lines []*bankl
 		for _, c := range customers {
 			r.addName(c)
 		}
+		if len(customers) >= limit {
+			r.markUnread(chunk)
+		}
 		read += len(customers)
 	}
 	return nil
+}
+
+// markUnread records prefixes whose namesakes the lookup cap cut off.
+func (r *customerResolver) markUnread(prefixes []string) {
+	for _, prefix := range prefixes {
+		r.unreadPrefixes[prefix] = true
+	}
 }
 
 // readable reports a customer the repository returned, so one the classifier may name.
@@ -632,6 +647,9 @@ func (r *customerResolver) signals(line *bankline.BankTransaction) []customerSig
 
 	// The payer's name, or its first two words or more, equals one customer's name.
 	words := strings.Fields(name)
+	if len(words) > 0 && r.unreadPrefixes[words[0]] {
+		return signals
+	}
 	for n := len(words); n >= 2 || (n == 1 && len(words) == 1); n-- {
 		candidate := strings.Join(words[:n], " ")
 		if r.ambiguous[candidate] {
