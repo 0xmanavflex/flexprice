@@ -23178,6 +23178,21 @@
           }
         }
       },
+      "banktransaction.ImportedFile": {
+        "type": "object",
+        "properties": {
+          "file_name": {
+            "type": "string"
+          },
+          "first_imported_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lines": {
+            "type": "integer"
+          }
+        }
+      },
       "banktransaction.MatchTally": {
         "type": "object",
         "properties": {
@@ -33594,7 +33609,7 @@
         "type": "object",
         "properties": {
           "already_imported_file": {
-            "$ref": "#/components/schemas/paymentmatching.ImportedFile"
+            "$ref": "#/components/schemas/banktransaction.ImportedFile"
           },
           "bank_account_chosen": {
             "type": "boolean",
@@ -47494,21 +47509,6 @@
           },
           "workflow_id": {
             "type": "string"
-          }
-        }
-      },
-      "paymentmatching.ImportedFile": {
-        "type": "object",
-        "properties": {
-          "file_name": {
-            "type": "string"
-          },
-          "first_imported_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "lines": {
-            "type": "integer"
           }
         }
       },

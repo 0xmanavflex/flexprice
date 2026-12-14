@@ -40,7 +40,6 @@ import (
 	"github.com/flexprice/flexprice/internal/domain/meter"
 	"github.com/flexprice/flexprice/internal/domain/meterusagecheckpoint"
 	"github.com/flexprice/flexprice/internal/domain/payment"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
 	"github.com/flexprice/flexprice/internal/domain/plan"
 	"github.com/flexprice/flexprice/internal/domain/planpricesync"
 	"github.com/flexprice/flexprice/internal/domain/price"
@@ -92,7 +91,7 @@ type Stores struct {
 	PaymentRepo                  payment.Repository
 	RefundRepo                   refund.Repository
 	BankTransactionRepo          banktransaction.Repository
-	CustomerAliasRepo            paymentmatching.CustomerAliasRepository
+	CustomerAliasRepo            customer.AliasRepository
 	AuthRepo                     auth.Repository
 	UserRepo                     user.Repository
 	TenantRepo                   tenant.Repository

@@ -431,6 +431,15 @@ definitions:
       pending:
         $ref: '#/definitions/banktransaction.MatchTally'
     type: object
+  banktransaction.ImportedFile:
+    properties:
+      file_name:
+        type: string
+      first_imported_at:
+        type: string
+      lines:
+        type: integer
+    type: object
   banktransaction.MatchTally:
     properties:
       amount:
@@ -8257,7 +8266,7 @@ definitions:
     properties:
       already_imported_file:
         allOf:
-        - $ref: '#/definitions/paymentmatching.ImportedFile'
+        - $ref: '#/definitions/banktransaction.ImportedFile'
         description: AlreadyImportedFile is this same file's earlier import in the
           environment, if any.
       bank_account_chosen:
@@ -18653,15 +18662,6 @@ definitions:
         type: string
       workflow_id:
         type: string
-    type: object
-  paymentmatching.ImportedFile:
-    properties:
-      file_name:
-        type: string
-      first_imported_at:
-        type: string
-      lines:
-        type: integer
     type: object
   pob.Filter:
     properties:

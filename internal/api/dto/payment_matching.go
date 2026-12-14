@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/flexprice/flexprice/internal/domain/banktransaction"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
 	ierr "github.com/flexprice/flexprice/internal/errors"
 	"github.com/flexprice/flexprice/internal/types"
 	"github.com/flexprice/flexprice/internal/validator"
@@ -385,7 +384,7 @@ type PaymentImportResponse struct {
 	// NewLines is how many rows a commit would write (the NEW rows); commit refuses a file with none.
 	NewLines int `json:"new_lines"`
 	// AlreadyImportedFile is this same file's earlier import in the environment, if any.
-	AlreadyImportedFile *paymentmatching.ImportedFile `json:"already_imported_file,omitempty"`
+	AlreadyImportedFile *banktransaction.ImportedFile `json:"already_imported_file,omitempty"`
 	// ClassificationPending is set on a commit that created bank transactions: they are classified in the background,
 	// the AI reading each first. Poll GET /bank-transactions/imports/{content_sha256}/progress until it is ready.
 	ClassificationPending bool `json:"classification_pending,omitempty"`
@@ -530,7 +529,7 @@ func NewListPaymentImportsResponse(files []*banktransaction.StatementFile, total
 	return &ListPaymentImportsResponse{Items: items, Pagination: types.NewPaginationResponse(total, filter.GetLimit(), filter.GetOffset())}
 }
 
-func NewPaymentImportResponse(i *paymentmatching.Import) *PaymentImportResponse {
+func NewPaymentImportResponse(i *banktransaction.Import) *PaymentImportResponse {
 	return &PaymentImportResponse{
 		FileName:            i.FileName,
 		ContentSHA256:       i.ContentSHA256,
@@ -568,7 +567,7 @@ type PaymentImportRawRow struct {
 	Cells []string `json:"cells"`
 }
 
-func newPaymentImportRawRows(rows []paymentmatching.RawRow) []PaymentImportRawRow {
+func newPaymentImportRawRows(rows []banktransaction.RawRow) []PaymentImportRawRow {
 	out := make([]PaymentImportRawRow, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, PaymentImportRawRow{Index: r.Index, Cells: r.Cells})

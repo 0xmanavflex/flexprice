@@ -23,6 +23,14 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+func setOrClear[T any](value *T, set func(T), clear func()) {
+	if value == nil {
+		clear()
+		return
+	}
+	set(*value)
+}
+
 type bankTransactionRepository struct {
 	client postgres.IClient
 	log    *logger.Logger

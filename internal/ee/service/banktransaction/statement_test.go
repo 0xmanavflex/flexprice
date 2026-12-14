@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	cerrors "github.com/cockroachdb/errors"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
+	bankline "github.com/flexprice/flexprice/internal/domain/banktransaction"
 	ierr "github.com/flexprice/flexprice/internal/errors"
 	"github.com/flexprice/flexprice/internal/types"
 	"github.com/samber/lo"
@@ -673,7 +673,7 @@ func TestStatementParser_TopRows(t *testing.T) {
 	table, err := p.read("meta.csv", []byte(csv))
 	require.NoError(t, err)
 	require.Equal(t, 4, table.headerRow)
-	require.Equal(t, []paymentmatching.RawRow{
+	require.Equal(t, []bankline.RawRow{
 		{Index: 0, Cells: []string{"Bank of QA"}},
 		{Index: 2, Cells: []string{"Account No: 1234", ""}},
 		{Index: 4, Cells: []string{"Date", "Narration", "Credit"}},
@@ -683,7 +683,7 @@ func TestStatementParser_TopRows(t *testing.T) {
 	empty, err := p.table([]types.StatementSheet{{Records: [][]string{{"Date", "Credit"}}}}, statementFormatCSV, statementTableChoice{})
 	require.NoError(t, err)
 	require.NotNil(t, empty.topRows)
-	require.Equal(t, []paymentmatching.RawRow{{Index: 0, Cells: []string{"Date", "Credit"}}}, empty.topRows)
+	require.Equal(t, []bankline.RawRow{{Index: 0, Cells: []string{"Date", "Credit"}}}, empty.topRows)
 }
 
 // The header row is the candidate that maps the most columns, so a summary row above the table loses.
@@ -738,7 +738,7 @@ func TestStatementParser_FindsTheHeaderAfterALongPreamble(t *testing.T) {
 	require.Equal(t, 45, table.headerRow)
 	require.Len(t, table.preamble, 45)
 	require.Len(t, table.topRows, 47, "the picker shows every row detection searches, here the whole file")
-	require.Equal(t, paymentmatching.RawRow{Index: 0, Cells: []string{"Statement line 0 of the bank's title block"}}, table.topRows[0])
+	require.Equal(t, bankline.RawRow{Index: 0, Cells: []string{"Statement line 0 of the bank's title block"}}, table.topRows[0])
 	require.Equal(t, 19, table.topRows[19].Index)
 	require.Equal(t, 45, table.topRows[45].Index, "the detected header row is one the person can pick")
 }
@@ -753,14 +753,14 @@ func TestStatementParser_UsesTheSheetThatHoldsTheTable(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Transactions", table.sheet)
 	require.Equal(t, 0, table.headerRow)
-	require.Equal(t, []paymentmatching.RawRow{{Index: 0, Cells: []string{"Date", "Description", "Credit"}}, {Index: 1, Cells: []string{"2026-11-20", "WIRE IN HOOLI INC", "2000"}}},
+	require.Equal(t, []bankline.RawRow{{Index: 0, Cells: []string{"Date", "Description", "Credit"}}, {Index: 1, Cells: []string{"2026-11-20", "WIRE IN HOOLI INC", "2000"}}},
 		table.topRows, "the rows of the sheet the table came from, the second one here")
 
 	// A person can pick the sheet and header row.
 	table, err = p.table(sheets, statementFormatXLSX, statementTableChoice{sheet: "Summary", headerRow: lo.ToPtr(1)})
 	require.NoError(t, err)
 	require.Equal(t, []string{"Opening balance", "1000"}, table.headers)
-	require.Equal(t, []paymentmatching.RawRow{{Index: 0, Cells: []string{"Account summary"}}, {Index: 1, Cells: []string{"Opening balance", "1000"}}},
+	require.Equal(t, []bankline.RawRow{{Index: 0, Cells: []string{"Account summary"}}, {Index: 1, Cells: []string{"Opening balance", "1000"}}},
 		table.topRows, "a chosen sheet and header show the same rows as a detected one")
 	_, err = p.table(sheets, statementFormatXLSX, statementTableChoice{sheet: "Missing"})
 	require.Error(t, err)

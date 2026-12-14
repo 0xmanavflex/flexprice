@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
+	bankline "github.com/flexprice/flexprice/internal/domain/banktransaction"
 	ierr "github.com/flexprice/flexprice/internal/errors"
 	"github.com/flexprice/flexprice/internal/types"
 	"github.com/samber/lo"
@@ -72,7 +72,7 @@ type statementTable struct {
 	sheet     string
 	headerRow int
 	// topRows are the sheet's first non-blank rows from its first row, header included, for choosing the header.
-	topRows []paymentmatching.RawRow
+	topRows []bankline.RawRow
 }
 
 const (
@@ -261,8 +261,8 @@ func (p *statementParser) table(sheets []types.StatementSheet, format statementF
 }
 
 // topRows are the first non-blank records of a sheet with their positions, trimmed and bounded.
-func (p *statementParser) topRows(records [][]string) []paymentmatching.RawRow {
-	rows := []paymentmatching.RawRow{}
+func (p *statementParser) topRows(records [][]string) []bankline.RawRow {
+	rows := []bankline.RawRow{}
 	for i, record := range records {
 		if len(rows) == statementTopRows {
 			break
@@ -276,7 +276,7 @@ func (p *statementParser) topRows(records [][]string) []paymentmatching.RawRow {
 				cells[j] = string(runes[:statementTopCellChars])
 			}
 		}
-		rows = append(rows, paymentmatching.RawRow{Index: i, Cells: cells})
+		rows = append(rows, bankline.RawRow{Index: i, Cells: cells})
 	}
 	return rows
 }

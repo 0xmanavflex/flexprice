@@ -4,16 +4,16 @@ import (
 	"context"
 	"sync"
 
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
+	"github.com/flexprice/flexprice/internal/domain/customer"
 	ierr "github.com/flexprice/flexprice/internal/errors"
 	"github.com/flexprice/flexprice/internal/types"
 	"github.com/samber/lo"
 )
 
-// InMemoryCustomerAliasStore implements paymentmatching.CustomerAliasRepository.
+// InMemoryCustomerAliasStore implements customer.AliasRepository.
 type InMemoryCustomerAliasStore struct {
 	mu   sync.Mutex
-	rows []*paymentmatching.CustomerAlias
+	rows []*customer.Alias
 }
 
 func NewInMemoryCustomerAliasStore() *InMemoryCustomerAliasStore {
@@ -27,11 +27,11 @@ func (s *InMemoryCustomerAliasStore) Clear() {
 }
 
 // active is a live alias of the tenant and environment in ctx, as every SQL query scopes it.
-func (s *InMemoryCustomerAliasStore) active(ctx context.Context, row *paymentmatching.CustomerAlias) bool {
+func (s *InMemoryCustomerAliasStore) active(ctx context.Context, row *customer.Alias) bool {
 	return row.Status != types.StatusDeleted && row.TenantID == types.GetTenantID(ctx) && row.EnvironmentID == types.GetEnvironmentID(ctx)
 }
 
-func (s *InMemoryCustomerAliasStore) Create(ctx context.Context, a *paymentmatching.CustomerAlias) error {
+func (s *InMemoryCustomerAliasStore) Create(ctx context.Context, a *customer.Alias) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, row := range s.rows {
@@ -50,7 +50,7 @@ func (s *InMemoryCustomerAliasStore) Create(ctx context.Context, a *paymentmatch
 	return nil
 }
 
-func (s *InMemoryCustomerAliasStore) Get(ctx context.Context, id string) (*paymentmatching.CustomerAlias, error) {
+func (s *InMemoryCustomerAliasStore) Get(ctx context.Context, id string) (*customer.Alias, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, row := range s.rows {
@@ -62,10 +62,10 @@ func (s *InMemoryCustomerAliasStore) Get(ctx context.Context, id string) (*payme
 	return nil, ierr.NewError("not found").WithHint("Payer alias not found").Mark(ierr.ErrNotFound)
 }
 
-func (s *InMemoryCustomerAliasStore) List(ctx context.Context, customerID string, limit, offset int) ([]*paymentmatching.CustomerAlias, int, error) {
+func (s *InMemoryCustomerAliasStore) List(ctx context.Context, customerID string, limit, offset int) ([]*customer.Alias, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var active []*paymentmatching.CustomerAlias
+	var active []*customer.Alias
 	for i := len(s.rows) - 1; i >= 0; i-- {
 		row := s.rows[i]
 		if s.active(ctx, row) && (customerID == "" || row.CustomerID == customerID) {
@@ -75,7 +75,7 @@ func (s *InMemoryCustomerAliasStore) List(ctx context.Context, customerID string
 	}
 	total := len(active)
 	if offset >= total {
-		return []*paymentmatching.CustomerAlias{}, total, nil
+		return []*customer.Alias{}, total, nil
 	}
 	return active[offset:min(total, offset+limit)], total, nil
 }
@@ -116,8 +116,8 @@ func (s *InMemoryCustomerAliasStore) Find(ctx context.Context, kind types.Custom
 }
 
 // All returns every alias, for assertions.
-func (s *InMemoryCustomerAliasStore) All() []*paymentmatching.CustomerAlias {
+func (s *InMemoryCustomerAliasStore) All() []*customer.Alias {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]*paymentmatching.CustomerAlias(nil), s.rows...)
+	return append([]*customer.Alias(nil), s.rows...)
 }

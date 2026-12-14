@@ -1,41 +1,10 @@
-package paymentmatching
+package banktransaction
 
 import (
 	"time"
 
-	"github.com/flexprice/flexprice/ent"
 	"github.com/flexprice/flexprice/internal/types"
 )
-
-// CustomerAlias maps a normalized detail (payer account or name) to the customer it belongs to, with where
-// it was learned. Status deleted turns it off.
-type CustomerAlias struct {
-	ID              string                     `json:"id"`
-	CustomerID      string                     `json:"customer_id"`
-	Kind            types.CustomerAliasKind    `json:"kind"`
-	ValueNormalized string                     `json:"value_normalized" activity:"drop"`
-	SourceType      *types.CustomerAliasSource `json:"source_type,omitempty"`
-	SourceID        *string                    `json:"source_id,omitempty"`
-	EnvironmentID   string                     `json:"environment_id"`
-
-	types.BaseModel
-}
-
-func CustomerAliasFromEnt(a *ent.CustomerAlias) *CustomerAlias {
-	if a == nil {
-		return nil
-	}
-	return &CustomerAlias{
-		ID:              a.ID,
-		CustomerID:      a.CustomerID,
-		Kind:            a.Kind,
-		ValueNormalized: a.ValueNormalized,
-		SourceType:      a.SourceType,
-		SourceID:        a.SourceID,
-		EnvironmentID:   a.EnvironmentID,
-		BaseModel:       baseModel(a.TenantID, a.Status, a.CreatedAt, a.UpdatedAt, a.CreatedBy, a.UpdatedBy),
-	}
-}
 
 // Import is one statement upload being previewed or committed. It is not stored: the file is sent again for each
 // preview and for the commit, and its bank transactions record which file they came from.
@@ -90,15 +59,4 @@ type ImportedFile struct {
 	FirstImportedAt time.Time `json:"first_imported_at"`
 	Lines           int       `json:"lines"`
 	FileName        string    `json:"file_name"`
-}
-
-func baseModel(tenantID, status string, createdAt, updatedAt time.Time, createdBy, updatedBy string) types.BaseModel {
-	return types.BaseModel{
-		TenantID:  tenantID,
-		Status:    types.Status(status),
-		CreatedAt: createdAt,
-		UpdatedAt: updatedAt,
-		CreatedBy: createdBy,
-		UpdatedBy: updatedBy,
-	}
 }

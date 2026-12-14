@@ -41,7 +41,6 @@ import (
 	"github.com/flexprice/flexprice/internal/domain/meter"
 	"github.com/flexprice/flexprice/internal/domain/meterusagecheckpoint"
 	"github.com/flexprice/flexprice/internal/domain/payment"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
 	"github.com/flexprice/flexprice/internal/domain/plan"
 	"github.com/flexprice/flexprice/internal/domain/planpricesync"
 	"github.com/flexprice/flexprice/internal/domain/price"
@@ -132,7 +131,7 @@ type ServiceParams struct {
 	PaymentRepo                  payment.Repository
 	RefundRepo                   refund.Repository
 	BankTransactionRepo          banktransaction.Repository
-	CustomerAliasRepo            paymentmatching.CustomerAliasRepository
+	CustomerAliasRepo            customer.AliasRepository
 	SecretRepo                   secret.Repository
 	EnvironmentRepo              environment.Repository
 	TaskRepo                     task.Repository
@@ -266,7 +265,7 @@ func NewServiceParams(
 	paymentRepo payment.Repository,
 	refundRepo refund.Repository,
 	bankTransactionRepo banktransaction.Repository,
-	customerAliasRepo paymentmatching.CustomerAliasRepository,
+	customerAliasRepo customer.AliasRepository,
 	secretRepo secret.Repository,
 	environmentRepo environment.Repository,
 	creditGrantRepo creditgrant.Repository,

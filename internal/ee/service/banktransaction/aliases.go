@@ -7,7 +7,7 @@ import (
 
 	"github.com/flexprice/flexprice/internal/api/dto"
 	bankline "github.com/flexprice/flexprice/internal/domain/banktransaction"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
+	"github.com/flexprice/flexprice/internal/domain/customer"
 	"github.com/flexprice/flexprice/internal/ee/service/customerdirectory"
 	"github.com/flexprice/flexprice/internal/types"
 	"github.com/samber/lo"
@@ -24,7 +24,7 @@ func (s *paymentMatchingService) ListCustomerAliases(ctx context.Context, custom
 	if err != nil {
 		return nil, err
 	}
-	names, err := s.customerNames(ctx, lo.Uniq(lo.Map(aliases, func(a *paymentmatching.CustomerAlias, _ int) string { return a.CustomerID })))
+	names, err := s.customerNames(ctx, lo.Uniq(lo.Map(aliases, func(a *customer.Alias, _ int) string { return a.CustomerID })))
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (s *paymentMatchingService) learnPayer(ctx context.Context, line *bankline.
 		if value == "" {
 			continue
 		}
-		alias := &paymentmatching.CustomerAlias{
+		alias := &customer.Alias{
 			ID:              types.GenerateUUIDWithPrefix(types.UUID_PREFIX_CUSTOMER_ALIAS),
 			CustomerID:      customerID,
 			Kind:            kind,

@@ -14,7 +14,6 @@ import (
 	"github.com/flexprice/flexprice/internal/api/dto"
 	"github.com/flexprice/flexprice/internal/clock"
 	bankline "github.com/flexprice/flexprice/internal/domain/banktransaction"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
 	"github.com/flexprice/flexprice/internal/ee/service"
 	ierr "github.com/flexprice/flexprice/internal/errors"
 	"github.com/flexprice/flexprice/internal/types"
@@ -153,7 +152,7 @@ func (s *paymentImportService) Commit(ctx context.Context, upload PaymentImportU
 
 // load reads the file and the account's saved settings, then settles mapping, account, currency and date order and
 // plans the rows. Missing columns never fail it; commit enforces them.
-func (s *paymentImportService) load(ctx context.Context, upload PaymentImportUpload) (*paymentmatching.Import, *types.BankStatementAccount, error) {
+func (s *paymentImportService) load(ctx context.Context, upload PaymentImportUpload) (*bankline.Import, *types.BankStatementAccount, error) {
 	req := upload.Request
 	if err := req.Validate(); err != nil {
 		return nil, nil, err
@@ -173,7 +172,7 @@ func (s *paymentImportService) load(ctx context.Context, upload PaymentImportUpl
 		return nil, nil, err
 	}
 	sum := sha256.Sum256(upload.Data)
-	imp := &paymentmatching.Import{
+	imp := &bankline.Import{
 		FileName:      upload.FileName,
 		ContentSHA256: hex.EncodeToString(sum[:]),
 		ImportStatus:  types.PaymentImportStatusPreviewed,
@@ -268,17 +267,17 @@ func valueDateAtNoon(date time.Time) time.Time {
 }
 
 // importedFile is the earlier import of a file with this content hash, or nil when it was never imported.
-func (s *paymentImportService) importedFile(ctx context.Context, fileSHA256 string) (*paymentmatching.ImportedFile, error) {
+func (s *paymentImportService) importedFile(ctx context.Context, fileSHA256 string) (*bankline.ImportedFile, error) {
 	counts, err := s.BankTransactionRepo.ImportProgress(ctx, fileSHA256)
 	if err != nil || counts.Total == 0 {
 		return nil, err
 	}
-	return &paymentmatching.ImportedFile{FirstImportedAt: counts.CreatedAt, Lines: counts.Total, FileName: counts.FileName}, nil
+	return &bankline.ImportedFile{FirstImportedAt: counts.CreatedAt, Lines: counts.Total, FileName: counts.FileName}, nil
 }
 
 // errNothingToImport refuses a commit that would write no bank transaction: 409 when its credits are all imported
 // already (or conflict with earlier rows), 400 when the file has no readable credit at all.
-func (s *paymentImportService) errNothingToImport(imp *paymentmatching.Import) error {
+func (s *paymentImportService) errNothingToImport(imp *bankline.Import) error {
 	details := map[string]any{"summary": imp.Summary}
 	imported := imp.Summary[string(types.StatementRowStatusAlreadyImported)] + imp.Summary[string(types.StatementRowStatusConflict)]
 	if imported == 0 {
@@ -305,7 +304,7 @@ func (s *paymentImportService) bankStatementAccounts(ctx context.Context) (types
 // the person chose wins: a remembered account with that label keeps its key; a new label names the detected account
 // number, or stands alone when the file has none. Without a choice the account number read from the file decides;
 // with neither the person must choose, and the 400 lists the remembered accounts.
-func (s *paymentImportService) chooseAccount(ctx context.Context, imp *paymentmatching.Import, account types.DetectedBankAccount, chosen string) (*types.BankStatementAccount, error) {
+func (s *paymentImportService) chooseAccount(ctx context.Context, imp *bankline.Import, account types.DetectedBankAccount, chosen string) (*types.BankStatementAccount, error) {
 	cfg, err := s.bankStatementAccounts(ctx)
 	if err != nil {
 		return nil, err
@@ -374,7 +373,7 @@ func (s *paymentImportService) knownAccounts(cfg types.BankStatementAccountsConf
 
 // rememberAccount saves what this commit settled for its bank account: mapping, date order, currency. A date order
 // the person never confirmed is not saved, and neither is anything when nothing changed.
-func (s *paymentImportService) rememberAccount(ctx context.Context, imp *paymentmatching.Import, saved *types.BankStatementAccount) error {
+func (s *paymentImportService) rememberAccount(ctx context.Context, imp *bankline.Import, saved *types.BankStatementAccount) error {
 	next := types.BankStatementAccount{
 		Label:               lo.FromPtr(imp.BankAccountLabel),
 		AccountNumberMasked: imp.DetectedBankAccount.MaskedNumber(),
@@ -409,7 +408,7 @@ func sameAccountSettings(a, b types.BankStatementAccount) bool {
 // chooseDateOrder sets how numeric dates are read: a person's choice, else the account's saved order, else what the
 // file proves; a file that proves nothing gets a guess that commit must confirm. A saved order is never flipped by
 // the data: dates that do not fit it are unreadable.
-func (s *paymentImportService) chooseDateOrder(imp *paymentmatching.Import, saved *types.StatementDateOrder, requested types.StatementDateOrder) {
+func (s *paymentImportService) chooseDateOrder(imp *bankline.Import, saved *types.StatementDateOrder, requested types.StatementDateOrder) {
 	detected, ambiguous := s.parser.detectDateOrder(&statementTable{headers: imp.Headers, rows: imp.RawRows}, imp.Mapping)
 	order, source := detected, types.StatementDateOrderSourceDetected
 	switch {
@@ -468,7 +467,7 @@ func (s *paymentImportService) dateOrderWarning(rows, other []types.StatementRow
 // plan re-parses the rows with the import's mapping and marks each new, already imported, conflicting (the bank
 // re-sent a transaction id with other details), a debit, or unreadable; then counts them. While required
 // columns are unmapped every row is unreadable.
-func (s *paymentImportService) plan(ctx context.Context, imp *paymentmatching.Import, hints invoiceHints, entered []dto.EnteredStatementLine) error {
+func (s *paymentImportService) plan(ctx context.Context, imp *bankline.Import, hints invoiceHints, entered []dto.EnteredStatementLine) error {
 	table := &statementTable{headers: imp.Headers, rows: imp.RawRows}
 	account := imp.AccountKey
 	rows := s.parser.withInvoicePrefixes(hints.prefixes, hints.fragments).rows(statementRowsInput{
@@ -709,7 +708,7 @@ func (s *paymentImportService) existingLines(ctx context.Context, account string
 // writeLines writes every NEW row as a PENDING bank transaction, 500 per insert. When another upload wrote some of a
 // batch's rows in the meantime (the fingerprint index refuses the insert), that batch is written row by row and those
 // rows become ALREADY_IMPORTED.
-func (s *paymentImportService) writeLines(ctx context.Context, imp *paymentmatching.Import) ([]string, error) {
+func (s *paymentImportService) writeLines(ctx context.Context, imp *bankline.Import) ([]string, error) {
 	var pending []*types.StatementRow
 	for i := range imp.Rows {
 		if row := &imp.Rows[i]; row.Status == types.StatementRowStatusNew {
@@ -751,7 +750,7 @@ func (s *paymentImportService) writeLines(ctx context.Context, imp *paymentmatch
 }
 
 // newLine is one credit as a PENDING bank transaction, waiting to be matched and confirmed.
-func (s *paymentImportService) newLine(ctx context.Context, imp *paymentmatching.Import, row *types.StatementRow) (*bankline.BankTransaction, error) {
+func (s *paymentImportService) newLine(ctx context.Context, imp *bankline.Import, row *types.StatementRow) (*bankline.BankTransaction, error) {
 	amount, err := decimal.NewFromString(row.Amount)
 	if err != nil {
 		return nil, ierr.WithError(err).WithHintf("Row %d has an unreadable amount", row.Index).Mark(ierr.ErrValidation)
@@ -796,7 +795,7 @@ func (s *paymentImportService) narration(row *types.StatementRow) string {
 
 // createLine writes one row on its own. When a unique index refuses it, another upload wrote it first: the same row
 // (fingerprint) becomes ALREADY_IMPORTED, the same bank transaction id with other details a CONFLICT.
-func (s *paymentImportService) createLine(ctx context.Context, imp *paymentmatching.Import, row *types.StatementRow, line *bankline.BankTransaction) error {
+func (s *paymentImportService) createLine(ctx context.Context, imp *bankline.Import, row *types.StatementRow, line *bankline.BankTransaction) error {
 	err := s.BankTransactionRepo.CreateBulk(ctx, []*bankline.BankTransaction{line})
 	if err == nil {
 		row.BankTransactionID = line.ID

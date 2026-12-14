@@ -3,14 +3,13 @@ package ent
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/flexprice/flexprice/ent"
 	"github.com/flexprice/flexprice/ent/customeralias"
 	"github.com/flexprice/flexprice/ent/predicate"
 	entSchema "github.com/flexprice/flexprice/ent/schema"
 	"github.com/flexprice/flexprice/internal/clock"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
+	domainCustomer "github.com/flexprice/flexprice/internal/domain/customer"
 	ierr "github.com/flexprice/flexprice/internal/errors"
 	"github.com/flexprice/flexprice/internal/logger"
 	"github.com/flexprice/flexprice/internal/postgres"
@@ -18,14 +17,6 @@ import (
 	"github.com/lib/pq"
 	"github.com/samber/lo"
 )
-
-func setOrClear[T any](value *T, set func(T), clear func()) {
-	if value == nil {
-		clear()
-		return
-	}
-	set(*value)
-}
 
 type customerAliasRepository struct {
 	client postgres.IClient
@@ -35,11 +26,11 @@ type customerAliasRepository struct {
 // aliasLookupChunk is how many alias values one lookup query binds.
 const aliasLookupChunk = 10000
 
-func NewCustomerAliasRepository(client postgres.IClient, log *logger.Logger) paymentmatching.CustomerAliasRepository {
+func NewCustomerAliasRepository(client postgres.IClient, log *logger.Logger) domainCustomer.AliasRepository {
 	return &customerAliasRepository{client: client, log: log}
 }
 
-func (r *customerAliasRepository) Create(ctx context.Context, a *paymentmatching.CustomerAlias) (err error) {
+func (r *customerAliasRepository) Create(ctx context.Context, a *domainCustomer.Alias) (err error) {
 	span := StartRepositorySpan(ctx, "customer_alias", "create_customer_alias", map[string]interface{}{"customer_id": a.CustomerID})
 	defer func() { endRepositorySpan(span, err) }()
 	// One transaction: retiring another customer's alias never commits without this one taking its place.
@@ -59,7 +50,7 @@ func (r *customerAliasRepository) Create(ctx context.Context, a *paymentmatching
 
 // replaceAlias retires another customer's alias for the value, then points this customer's at the latest line that
 // taught it (so undoing an older confirmation keeps it), or creates it.
-func (r *customerAliasRepository) replaceAlias(ctx context.Context, a *paymentmatching.CustomerAlias) error {
+func (r *customerAliasRepository) replaceAlias(ctx context.Context, a *domainCustomer.Alias) error {
 	client := r.client.Writer(ctx)
 	same := []predicate.CustomerAlias{
 		customeralias.TenantID(types.GetTenantID(ctx)),
@@ -134,7 +125,7 @@ func (r *customerAliasRepository) Find(ctx context.Context, kind types.CustomerA
 	return result, nil
 }
 
-func (r *customerAliasRepository) Get(ctx context.Context, id string) (_ *paymentmatching.CustomerAlias, err error) {
+func (r *customerAliasRepository) Get(ctx context.Context, id string) (_ *domainCustomer.Alias, err error) {
 	span := StartRepositorySpan(ctx, "customer_alias", "get_customer_alias", map[string]interface{}{"customer_alias_id": id})
 	defer func() { endRepositorySpan(span, err) }()
 	row, err := r.client.Reader(ctx).CustomerAlias.Query().
@@ -151,10 +142,10 @@ func (r *customerAliasRepository) Get(ctx context.Context, id string) (_ *paymen
 		}
 		return nil, ierr.WithError(err).WithHint("Failed to read the customer alias").Mark(ierr.ErrDatabase)
 	}
-	return paymentmatching.CustomerAliasFromEnt(row), nil
+	return domainCustomer.AliasFromEnt(row), nil
 }
 
-func (r *customerAliasRepository) List(ctx context.Context, customerID string, limit, offset int) (_ []*paymentmatching.CustomerAlias, _ int, err error) {
+func (r *customerAliasRepository) List(ctx context.Context, customerID string, limit, offset int) (_ []*domainCustomer.Alias, _ int, err error) {
 	span := StartRepositorySpan(ctx, "customer_alias", "list_customer_aliases", map[string]interface{}{"customer_id": customerID})
 	defer func() { endRepositorySpan(span, err) }()
 	query := r.client.Reader(ctx).CustomerAlias.Query().
@@ -174,9 +165,9 @@ func (r *customerAliasRepository) List(ctx context.Context, customerID string, l
 	if err != nil {
 		return nil, 0, ierr.WithError(err).WithHint("Failed to list customer aliases").Mark(ierr.ErrDatabase)
 	}
-	result := make([]*paymentmatching.CustomerAlias, 0, len(rows))
+	result := make([]*domainCustomer.Alias, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, paymentmatching.CustomerAliasFromEnt(row))
+		result = append(result, domainCustomer.AliasFromEnt(row))
 	}
 	return result, total, nil
 }
@@ -225,8 +216,4 @@ func (r *customerAliasRepository) DeactivateLearned(ctx context.Context, bankTra
 		}
 	}
 	return nil
-}
-
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }

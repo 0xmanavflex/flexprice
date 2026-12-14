@@ -21066,6 +21066,20 @@
                 }
             }
         },
+        "banktransaction.ImportedFile": {
+            "type": "object",
+            "properties": {
+                "file_name": {
+                    "type": "string"
+                },
+                "first_imported_at": {
+                    "type": "string"
+                },
+                "lines": {
+                    "type": "integer"
+                }
+            }
+        },
         "banktransaction.MatchTally": {
             "type": "object",
             "properties": {
@@ -31409,7 +31423,7 @@
             "properties": {
                 "already_imported_file": {
                     "description": "AlreadyImportedFile is this same file's earlier import in the environment, if any.",
-                    "$ref": "#/definitions/paymentmatching.ImportedFile"
+                    "$ref": "#/definitions/banktransaction.ImportedFile"
                 },
                 "bank_account_chosen": {
                     "description": "BankAccountChosen is true when the account is the one the person sent; detection never replaces it.",
@@ -44920,20 +44934,6 @@
                 },
                 "workflow_id": {
                     "type": "string"
-                }
-            }
-        },
-        "paymentmatching.ImportedFile": {
-            "type": "object",
-            "properties": {
-                "file_name": {
-                    "type": "string"
-                },
-                "first_imported_at": {
-                    "type": "string"
-                },
-                "lines": {
-                    "type": "integer"
                 }
             }
         },

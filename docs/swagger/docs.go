@@ -21090,6 +21090,20 @@ const docTemplate = `{
                 }
             }
         },
+        "banktransaction.ImportedFile": {
+            "type": "object",
+            "properties": {
+                "file_name": {
+                    "type": "string"
+                },
+                "first_imported_at": {
+                    "type": "string"
+                },
+                "lines": {
+                    "type": "integer"
+                }
+            }
+        },
         "banktransaction.MatchTally": {
             "type": "object",
             "properties": {
@@ -31983,7 +31997,7 @@ const docTemplate = `{
                     "description": "AlreadyImportedFile is this same file's earlier import in the environment, if any.",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/paymentmatching.ImportedFile"
+                            "$ref": "#/definitions/banktransaction.ImportedFile"
                         }
                     ]
                 },
@@ -46136,20 +46150,6 @@ const docTemplate = `{
                 },
                 "workflow_id": {
                     "type": "string"
-                }
-            }
-        },
-        "paymentmatching.ImportedFile": {
-            "type": "object",
-            "properties": {
-                "file_name": {
-                    "type": "string"
-                },
-                "first_imported_at": {
-                    "type": "string"
-                },
-                "lines": {
-                    "type": "integer"
                 }
             }
         },

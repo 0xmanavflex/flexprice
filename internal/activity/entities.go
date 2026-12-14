@@ -9,7 +9,6 @@ import (
 	"github.com/flexprice/flexprice/internal/domain/feature"
 	"github.com/flexprice/flexprice/internal/domain/invoice"
 	"github.com/flexprice/flexprice/internal/domain/payment"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
 	"github.com/flexprice/flexprice/internal/domain/paymentmethod"
 	"github.com/flexprice/flexprice/internal/domain/plan"
 	"github.com/flexprice/flexprice/internal/domain/price"
@@ -73,7 +72,7 @@ func Registrations() *Registry {
 		},
 		Registration{
 			EntityType: types.SystemEntityTypeCustomerAlias, EntName: "CustomerAlias",
-			Snapshot: snapshotOf(paymentmatching.CustomerAliasFromEnt),
+			Snapshot: snapshotOf(customer.AliasFromEnt),
 			Label:    []string{"kind"},
 		},
 		Registration{

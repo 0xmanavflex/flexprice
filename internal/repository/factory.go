@@ -43,7 +43,6 @@ import (
 	"github.com/flexprice/flexprice/internal/domain/meter"
 	"github.com/flexprice/flexprice/internal/domain/meterusagecheckpoint"
 	"github.com/flexprice/flexprice/internal/domain/payment"
-	"github.com/flexprice/flexprice/internal/domain/paymentmatching"
 	"github.com/flexprice/flexprice/internal/domain/paymentmethod"
 	"github.com/flexprice/flexprice/internal/domain/plan"
 	"github.com/flexprice/flexprice/internal/domain/planpricesync"
@@ -236,7 +235,7 @@ func NewBankTransactionRepository(p RepositoryParams) banktransaction.Repository
 	return entRepo.NewBankTransactionRepository(p.EntClient, p.Logger)
 }
 
-func NewCustomerAliasRepository(p RepositoryParams) paymentmatching.CustomerAliasRepository {
+func NewCustomerAliasRepository(p RepositoryParams) customer.AliasRepository {
 	return entRepo.NewCustomerAliasRepository(p.EntClient, p.Logger)
 }
 
