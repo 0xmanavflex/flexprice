@@ -267,7 +267,8 @@ func (s *reminderService) findNylasThread(ctx context.Context, grantID, provider
 }
 
 // markGrantDisconnected flags the mailboxes of an expired or deleted grant so Settings asks to reconnect them,
-// and reminders stop using them as the default sender.
+// and reminders stop using them as the default sender. Every holder is tried; any failure is returned after, so Nylas
+// redelivers and the holders already marked are left as they are.
 func (s *reminderService) markGrantDisconnected(ctx context.Context, grantID string) error {
 	if grantID == "" {
 		return nil
@@ -277,15 +278,21 @@ func (s *reminderService) markGrantDisconnected(ctx context.Context, grantID str
 	if err != nil {
 		return err
 	}
+	var firstErr error
 	for _, h := range holders {
 		envCtx := types.SetEnvironmentID(types.SetTenantID(ctx, h.TenantID), h.EnvironmentID)
-		if err := s.DB.WithTx(envCtx, func(txCtx context.Context) error {
+		err := s.DB.WithTx(envCtx, func(txCtx context.Context) error {
 			return s.markConnectionDisconnected(txCtx, h.ConnectionID, grantHash)
-		}); err != nil {
-			return err
+		})
+		if err == nil {
+			continue
+		}
+		s.Logger.Error(envCtx, "could not mark a mailbox of an expired grant disconnected", "error", err, "connection_id", h.ConnectionID)
+		if firstErr == nil {
+			firstErr = err
 		}
 	}
-	return nil
+	return firstErr
 }
 
 // markConnectionDisconnected marks one mailbox as needing reauthorization, only while it still holds the grant the
@@ -339,7 +346,7 @@ func settleAnswerHeldForConsoleReply(ctx context.Context, p ServiceParams, threa
 			return err
 		}
 		if !held {
-			if err := releaseAnswerHeldForConsoleReply(txCtx, p, threadID, queuedAt); err != nil {
+			if err := releaseAnswerHeldForConsoleReply(txCtx, p, threadID, mailbox, queuedAt); err != nil {
 				return err
 			}
 		}
@@ -349,8 +356,8 @@ func settleAnswerHeldForConsoleReply(ctx context.Context, p ServiceParams, threa
 
 // releaseAnswerHeldForConsoleReply releases the thread's newest message but recorded console replies when it is a
 // mailbox answer recorded once the chain of console replies ending at queuedAt began.
-func releaseAnswerHeldForConsoleReply(ctx context.Context, p ServiceParams, threadID string, queuedAt time.Time) error {
-	latest, err := p.EmailThreadRepo.LatestUnrecordedMessage(ctx, threadID, queuedAt, consoleReplyWindow)
+func releaseAnswerHeldForConsoleReply(ctx context.Context, p ServiceParams, threadID, mailbox string, queuedAt time.Time) error {
+	latest, err := p.EmailThreadRepo.LatestUnrecordedMessage(ctx, threadID, mailbox, queuedAt, consoleReplyWindow)
 	if err != nil {
 		return err
 	}

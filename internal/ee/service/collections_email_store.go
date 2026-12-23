@@ -65,9 +65,10 @@ func lockThreadInvoice(ctx context.Context, p ServiceParams, threadID string) er
 
 // recordInvoiceThread records the invoice's dunning thread t, or moves on the live one of its provider thread; the
 // thread's provider_thread_id is the only record of the provider's thread. A thread first recorded once the invoice
-// is paid starts closed. It runs in the caller's transaction, after lockInvoiceConversation.
+// is paid starts closed. It runs in the caller's transaction, after lockInvoiceConversation. The invoice row is
+// locked, so a settlement either waits and then closes this thread, or commits before its status is read.
 func recordInvoiceThread(ctx context.Context, p ServiceParams, t *emailthread.EmailThread) (string, error) {
-	inv, err := p.InvoiceRepo.GetWithoutLineItems(ctx, t.EntityID)
+	inv, err := p.InvoiceRepo.GetForUpdate(ctx, t.EntityID)
 	if err != nil {
 		return "", err
 	}
@@ -91,26 +92,6 @@ func closeSettledInvoiceThreads(ctx context.Context, p ServiceParams, inv *invoi
 // invoiceSettled reports whether nothing is left to collect: a gateway can report SUCCEEDED for a partial payment.
 func invoiceSettled(inv *invoice.Invoice) bool {
 	return inv.PaymentStatus.SettlesInvoice() && !inv.AmountRemaining.IsPositive()
-}
-
-func scanReturnedID(rows interface {
-	Next() bool
-	Scan(...any) error
-	Err() error
-	Close() error
-}, hint string) (string, error) {
-	defer rows.Close()
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return "", ierr.WithError(err).WithHint(hint).Mark(ierr.ErrDatabase)
-		}
-		return "", ierr.NewError("no row").WithHint(hint).Mark(ierr.ErrNotFound)
-	}
-	var id string
-	if err := rows.Scan(&id); err != nil {
-		return "", ierr.WithError(err).WithHint(hint).Mark(ierr.ErrDatabase)
-	}
-	return id, nil
 }
 
 // nylasClient is the deployment's Nylas client, or an invalid-operation error when Nylas is not configured.
