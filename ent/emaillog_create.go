@@ -840,42 +840,6 @@ func (u *EmailLogUpsert) ClearUpdatedBy() *EmailLogUpsert {
 	return u
 }
 
-// SetFromAddress sets the "from_address" field.
-func (u *EmailLogUpsert) SetFromAddress(v string) *EmailLogUpsert {
-	u.Set(emaillog.FieldFromAddress, v)
-	return u
-}
-
-// UpdateFromAddress sets the "from_address" field to the value that was provided on create.
-func (u *EmailLogUpsert) UpdateFromAddress() *EmailLogUpsert {
-	u.SetExcluded(emaillog.FieldFromAddress)
-	return u
-}
-
-// SetReplyTo sets the "reply_to" field.
-func (u *EmailLogUpsert) SetReplyTo(v string) *EmailLogUpsert {
-	u.Set(emaillog.FieldReplyTo, v)
-	return u
-}
-
-// UpdateReplyTo sets the "reply_to" field to the value that was provided on create.
-func (u *EmailLogUpsert) UpdateReplyTo() *EmailLogUpsert {
-	u.SetExcluded(emaillog.FieldReplyTo)
-	return u
-}
-
-// SetProvider sets the "provider" field.
-func (u *EmailLogUpsert) SetProvider(v types.EmailProvider) *EmailLogUpsert {
-	u.Set(emaillog.FieldProvider, v)
-	return u
-}
-
-// UpdateProvider sets the "provider" field to the value that was provided on create.
-func (u *EmailLogUpsert) UpdateProvider() *EmailLogUpsert {
-	u.SetExcluded(emaillog.FieldProvider)
-	return u
-}
-
 // SetProviderMessageID sets the "provider_message_id" field.
 func (u *EmailLogUpsert) SetProviderMessageID(v string) *EmailLogUpsert {
 	u.Set(emaillog.FieldProviderMessageID, v)
@@ -978,18 +942,6 @@ func (u *EmailLogUpsert) ClearMetadata() *EmailLogUpsert {
 	return u
 }
 
-// SetDirection sets the "direction" field.
-func (u *EmailLogUpsert) SetDirection(v types.EmailDirection) *EmailLogUpsert {
-	u.Set(emaillog.FieldDirection, v)
-	return u
-}
-
-// UpdateDirection sets the "direction" field to the value that was provided on create.
-func (u *EmailLogUpsert) UpdateDirection() *EmailLogUpsert {
-	u.SetExcluded(emaillog.FieldDirection)
-	return u
-}
-
 // SetEmailThreadID sets the "email_thread_id" field.
 func (u *EmailLogUpsert) SetEmailThreadID(v string) *EmailLogUpsert {
 	u.Set(emaillog.FieldEmailThreadID, v)
@@ -1005,24 +957,6 @@ func (u *EmailLogUpsert) UpdateEmailThreadID() *EmailLogUpsert {
 // ClearEmailThreadID clears the value of the "email_thread_id" field.
 func (u *EmailLogUpsert) ClearEmailThreadID() *EmailLogUpsert {
 	u.SetNull(emaillog.FieldEmailThreadID)
-	return u
-}
-
-// SetConnectionID sets the "connection_id" field.
-func (u *EmailLogUpsert) SetConnectionID(v string) *EmailLogUpsert {
-	u.Set(emaillog.FieldConnectionID, v)
-	return u
-}
-
-// UpdateConnectionID sets the "connection_id" field to the value that was provided on create.
-func (u *EmailLogUpsert) UpdateConnectionID() *EmailLogUpsert {
-	u.SetExcluded(emaillog.FieldConnectionID)
-	return u
-}
-
-// ClearConnectionID clears the value of the "connection_id" field.
-func (u *EmailLogUpsert) ClearConnectionID() *EmailLogUpsert {
-	u.SetNull(emaillog.FieldConnectionID)
 	return u
 }
 
@@ -1178,6 +1112,12 @@ func (u *EmailLogUpsertOne) UpdateNewValues() *EmailLogUpsertOne {
 		if _, exists := u.create.mutation.Trigger(); exists {
 			s.SetIgnore(emaillog.FieldTrigger)
 		}
+		if _, exists := u.create.mutation.FromAddress(); exists {
+			s.SetIgnore(emaillog.FieldFromAddress)
+		}
+		if _, exists := u.create.mutation.ReplyTo(); exists {
+			s.SetIgnore(emaillog.FieldReplyTo)
+		}
 		if _, exists := u.create.mutation.ToAddresses(); exists {
 			s.SetIgnore(emaillog.FieldToAddresses)
 		}
@@ -1187,8 +1127,17 @@ func (u *EmailLogUpsertOne) UpdateNewValues() *EmailLogUpsertOne {
 		if _, exists := u.create.mutation.Subject(); exists {
 			s.SetIgnore(emaillog.FieldSubject)
 		}
+		if _, exists := u.create.mutation.Provider(); exists {
+			s.SetIgnore(emaillog.FieldProvider)
+		}
 		if _, exists := u.create.mutation.IdempotencyKey(); exists {
 			s.SetIgnore(emaillog.FieldIdempotencyKey)
+		}
+		if _, exists := u.create.mutation.Direction(); exists {
+			s.SetIgnore(emaillog.FieldDirection)
+		}
+		if _, exists := u.create.mutation.ConnectionID(); exists {
+			s.SetIgnore(emaillog.FieldConnectionID)
 		}
 		if _, exists := u.create.mutation.AnsweredEmailLogID(); exists {
 			s.SetIgnore(emaillog.FieldAnsweredEmailLogID)
@@ -1270,48 +1219,6 @@ func (u *EmailLogUpsertOne) UpdateUpdatedBy() *EmailLogUpsertOne {
 func (u *EmailLogUpsertOne) ClearUpdatedBy() *EmailLogUpsertOne {
 	return u.Update(func(s *EmailLogUpsert) {
 		s.ClearUpdatedBy()
-	})
-}
-
-// SetFromAddress sets the "from_address" field.
-func (u *EmailLogUpsertOne) SetFromAddress(v string) *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetFromAddress(v)
-	})
-}
-
-// UpdateFromAddress sets the "from_address" field to the value that was provided on create.
-func (u *EmailLogUpsertOne) UpdateFromAddress() *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateFromAddress()
-	})
-}
-
-// SetReplyTo sets the "reply_to" field.
-func (u *EmailLogUpsertOne) SetReplyTo(v string) *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetReplyTo(v)
-	})
-}
-
-// UpdateReplyTo sets the "reply_to" field to the value that was provided on create.
-func (u *EmailLogUpsertOne) UpdateReplyTo() *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateReplyTo()
-	})
-}
-
-// SetProvider sets the "provider" field.
-func (u *EmailLogUpsertOne) SetProvider(v types.EmailProvider) *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetProvider(v)
-	})
-}
-
-// UpdateProvider sets the "provider" field to the value that was provided on create.
-func (u *EmailLogUpsertOne) UpdateProvider() *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateProvider()
 	})
 }
 
@@ -1434,20 +1341,6 @@ func (u *EmailLogUpsertOne) ClearMetadata() *EmailLogUpsertOne {
 	})
 }
 
-// SetDirection sets the "direction" field.
-func (u *EmailLogUpsertOne) SetDirection(v types.EmailDirection) *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetDirection(v)
-	})
-}
-
-// UpdateDirection sets the "direction" field to the value that was provided on create.
-func (u *EmailLogUpsertOne) UpdateDirection() *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateDirection()
-	})
-}
-
 // SetEmailThreadID sets the "email_thread_id" field.
 func (u *EmailLogUpsertOne) SetEmailThreadID(v string) *EmailLogUpsertOne {
 	return u.Update(func(s *EmailLogUpsert) {
@@ -1466,27 +1359,6 @@ func (u *EmailLogUpsertOne) UpdateEmailThreadID() *EmailLogUpsertOne {
 func (u *EmailLogUpsertOne) ClearEmailThreadID() *EmailLogUpsertOne {
 	return u.Update(func(s *EmailLogUpsert) {
 		s.ClearEmailThreadID()
-	})
-}
-
-// SetConnectionID sets the "connection_id" field.
-func (u *EmailLogUpsertOne) SetConnectionID(v string) *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetConnectionID(v)
-	})
-}
-
-// UpdateConnectionID sets the "connection_id" field to the value that was provided on create.
-func (u *EmailLogUpsertOne) UpdateConnectionID() *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateConnectionID()
-	})
-}
-
-// ClearConnectionID clears the value of the "connection_id" field.
-func (u *EmailLogUpsertOne) ClearConnectionID() *EmailLogUpsertOne {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.ClearConnectionID()
 	})
 }
 
@@ -1826,6 +1698,12 @@ func (u *EmailLogUpsertBulk) UpdateNewValues() *EmailLogUpsertBulk {
 			if _, exists := b.mutation.Trigger(); exists {
 				s.SetIgnore(emaillog.FieldTrigger)
 			}
+			if _, exists := b.mutation.FromAddress(); exists {
+				s.SetIgnore(emaillog.FieldFromAddress)
+			}
+			if _, exists := b.mutation.ReplyTo(); exists {
+				s.SetIgnore(emaillog.FieldReplyTo)
+			}
 			if _, exists := b.mutation.ToAddresses(); exists {
 				s.SetIgnore(emaillog.FieldToAddresses)
 			}
@@ -1835,8 +1713,17 @@ func (u *EmailLogUpsertBulk) UpdateNewValues() *EmailLogUpsertBulk {
 			if _, exists := b.mutation.Subject(); exists {
 				s.SetIgnore(emaillog.FieldSubject)
 			}
+			if _, exists := b.mutation.Provider(); exists {
+				s.SetIgnore(emaillog.FieldProvider)
+			}
 			if _, exists := b.mutation.IdempotencyKey(); exists {
 				s.SetIgnore(emaillog.FieldIdempotencyKey)
+			}
+			if _, exists := b.mutation.Direction(); exists {
+				s.SetIgnore(emaillog.FieldDirection)
+			}
+			if _, exists := b.mutation.ConnectionID(); exists {
+				s.SetIgnore(emaillog.FieldConnectionID)
 			}
 			if _, exists := b.mutation.AnsweredEmailLogID(); exists {
 				s.SetIgnore(emaillog.FieldAnsweredEmailLogID)
@@ -1919,48 +1806,6 @@ func (u *EmailLogUpsertBulk) UpdateUpdatedBy() *EmailLogUpsertBulk {
 func (u *EmailLogUpsertBulk) ClearUpdatedBy() *EmailLogUpsertBulk {
 	return u.Update(func(s *EmailLogUpsert) {
 		s.ClearUpdatedBy()
-	})
-}
-
-// SetFromAddress sets the "from_address" field.
-func (u *EmailLogUpsertBulk) SetFromAddress(v string) *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetFromAddress(v)
-	})
-}
-
-// UpdateFromAddress sets the "from_address" field to the value that was provided on create.
-func (u *EmailLogUpsertBulk) UpdateFromAddress() *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateFromAddress()
-	})
-}
-
-// SetReplyTo sets the "reply_to" field.
-func (u *EmailLogUpsertBulk) SetReplyTo(v string) *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetReplyTo(v)
-	})
-}
-
-// UpdateReplyTo sets the "reply_to" field to the value that was provided on create.
-func (u *EmailLogUpsertBulk) UpdateReplyTo() *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateReplyTo()
-	})
-}
-
-// SetProvider sets the "provider" field.
-func (u *EmailLogUpsertBulk) SetProvider(v types.EmailProvider) *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetProvider(v)
-	})
-}
-
-// UpdateProvider sets the "provider" field to the value that was provided on create.
-func (u *EmailLogUpsertBulk) UpdateProvider() *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateProvider()
 	})
 }
 
@@ -2083,20 +1928,6 @@ func (u *EmailLogUpsertBulk) ClearMetadata() *EmailLogUpsertBulk {
 	})
 }
 
-// SetDirection sets the "direction" field.
-func (u *EmailLogUpsertBulk) SetDirection(v types.EmailDirection) *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetDirection(v)
-	})
-}
-
-// UpdateDirection sets the "direction" field to the value that was provided on create.
-func (u *EmailLogUpsertBulk) UpdateDirection() *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateDirection()
-	})
-}
-
 // SetEmailThreadID sets the "email_thread_id" field.
 func (u *EmailLogUpsertBulk) SetEmailThreadID(v string) *EmailLogUpsertBulk {
 	return u.Update(func(s *EmailLogUpsert) {
@@ -2115,27 +1946,6 @@ func (u *EmailLogUpsertBulk) UpdateEmailThreadID() *EmailLogUpsertBulk {
 func (u *EmailLogUpsertBulk) ClearEmailThreadID() *EmailLogUpsertBulk {
 	return u.Update(func(s *EmailLogUpsert) {
 		s.ClearEmailThreadID()
-	})
-}
-
-// SetConnectionID sets the "connection_id" field.
-func (u *EmailLogUpsertBulk) SetConnectionID(v string) *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.SetConnectionID(v)
-	})
-}
-
-// UpdateConnectionID sets the "connection_id" field to the value that was provided on create.
-func (u *EmailLogUpsertBulk) UpdateConnectionID() *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.UpdateConnectionID()
-	})
-}
-
-// ClearConnectionID clears the value of the "connection_id" field.
-func (u *EmailLogUpsertBulk) ClearConnectionID() *EmailLogUpsertBulk {
-	return u.Update(func(s *EmailLogUpsert) {
-		s.ClearConnectionID()
 	})
 }
 

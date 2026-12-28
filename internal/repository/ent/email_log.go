@@ -210,10 +210,6 @@ func (r *emailLogRepository) Update(ctx context.Context, e *domainEmailLog.Email
 			emaillog.TenantID(types.GetTenantID(ctx)),
 			emaillog.EnvironmentID(types.GetEnvironmentID(ctx)),
 		).
-		SetProvider(e.Provider).
-		SetFromAddress(e.FromAddress).
-		SetReplyTo(e.ReplyTo).
-		SetDirection(lo.CoalesceOrEmpty(e.Direction, types.EmailDirectionOutbound)).
 		SetDeliveryStatus(e.DeliveryStatus).
 		SetMetadata(e.Metadata).
 		SetUpdatedAt(clock.Now()).
@@ -226,7 +222,6 @@ func (r *emailLogRepository) Update(ctx context.Context, e *domainEmailLog.Email
 	setOrClearField(e.SentAt, u.SetSentAt, u.ClearSentAt)
 	setOrClearField(e.DeliveredAt, u.SetDeliveredAt, u.ClearDeliveredAt)
 	setOrClearField(e.EmailThreadID, u.SetEmailThreadID, u.ClearEmailThreadID)
-	setOrClearField(e.ConnectionID, u.SetConnectionID, u.ClearConnectionID)
 	setOrClearField(e.FromName, u.SetFromName, u.ClearFromName)
 	setOrClearField(e.BodyText, u.SetBodyText, u.ClearBodyText)
 	setOrClearField(e.NextAttemptAt, u.SetNextAttemptAt, u.ClearNextAttemptAt)
